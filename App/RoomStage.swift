@@ -34,29 +34,19 @@ struct RoomStage: View {
             let lampY = h * 0.27, tvY = h * 0.75
             ZStack {
                 // Ring: a pool of colour on the ceiling, falling off into the room
-                Ellipse().fill(top.color)
-                    .frame(width: lampW * 1.45, height: lampH * 2.5)
-                    .blur(radius: 55).opacity(top.strength * 0.55)
-                    .position(x: w / 2, y: lampY - lampH * 0.25)
-                Ellipse().fill(top.color)
-                    .frame(width: lampW * 1.06, height: lampH * 1.3)
-                    .blur(radius: 20).opacity(top.strength * 0.95)
+                Pool(color: top.color, w: lampW * 2.1, h: lampH * 4.6).opacity(top.strength * 0.5)
+                    .position(x: w / 2, y: lampY - lampH * 0.2)
+                Pool(color: top.color, w: lampW * 1.5, h: lampH * 2.3).opacity(top.strength)
                     .position(x: w / 2, y: lampY - lampH * 0.1)
 
                 // Main light: soft cone towards the floor
-                Ellipse().fill(state.main.color)
-                    .frame(width: lampW * 1.0, height: h * 0.55)
-                    .blur(radius: 60).opacity(state.main.strength * 0.24)
-                    .position(x: w / 2, y: lampY + h * 0.24)
+                Pool(color: state.main.color, w: lampW * 1.5, h: h * 0.95).opacity(state.main.strength * 0.26)
+                    .position(x: w / 2, y: lampY + h * 0.2)
 
                 // TV: colour washing the wall behind it
-                Ellipse().fill(tv.color)
-                    .frame(width: tvW * 1.75, height: tvH * 2)
-                    .blur(radius: 50).opacity(tv.strength * 0.5)
+                Pool(color: tv.color, w: tvW * 2.3, h: tvH * 2.9).opacity(tv.strength * 0.6)
                     .position(x: w / 2, y: tvY)
-                RoundedRectangle(cornerRadius: 20).fill(tv.color)
-                    .frame(width: tvW * 1.07, height: tvH * 1.12)
-                    .blur(radius: 15).opacity(tv.strength)
+                Halo(color: tv.color).frame(width: tvW, height: tvH).opacity(tv.strength)
                     .position(x: w / 2, y: tvY)
 
                 lamp(top, lampW, lampH)
@@ -122,5 +112,33 @@ struct RoomStage: View {
         .padding(.horizontal, 10).padding(.vertical, 5)
         .background(Capsule().fill(.black.opacity(0.55)))
         .environment(\.layoutDirection, .rightToLeft)
+    }
+}
+
+/// A soft pool of light. Gradients rather than blurs, so the party colours stay smooth on the phone.
+struct Pool: View {
+    let color: Color
+    let w: CGFloat, h: CGFloat
+    var body: some View {
+        EllipticalGradient(stops: (0...10).map { i in
+            let t = Double(i) / 10
+            return .init(color: color.opacity(pow(cos(t * .pi / 2), 2.4)), location: t)
+        }, center: .center, startRadiusFraction: 0, endRadiusFraction: 0.5)
+        .frame(width: w, height: h)
+        .allowsHitTesting(false)
+    }
+}
+
+/// Light leaking evenly around the edges of the TV
+struct Halo: View {
+    let color: Color
+    var body: some View {
+        ZStack {
+            ForEach(0..<14, id: \.self) { i in
+                let d = CGFloat(i) * 1.9
+                RoundedRectangle(cornerRadius: 8 + d).fill(color.opacity(0.15 - 0.008 * Double(i))).padding(-d)
+            }
+        }
+        .allowsHitTesting(false)
     }
 }

@@ -153,7 +153,7 @@ struct MoodTile: View {
             VStack(spacing: 5) {
                 MoodArt(mood: mood)
                     .frame(width: 50, height: 50)
-                    .background(Circle().fill(glow).blur(radius: 15).opacity(selected ? 0.85 : 0.28))
+                    .background(Pool(color: glow, w: 96, h: 96).opacity(selected ? 0.9 : 0.35))
                 Text(mood.name)
                     .font(.system(size: 13, weight: selected ? .bold : .medium, design: .rounded))
                     .foregroundStyle(.white.opacity(selected ? 1 : 0.75))
