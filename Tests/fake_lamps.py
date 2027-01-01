@@ -1,7 +1,7 @@
 """Imitation Yeelight and CozyLife lights on localhost, with the Yeelight quota and music mode."""
 import json, socket, threading
 Y = {"main_power": "on", "power": "on", "bright": "100", "ct": "4000", "bg_power": "off", "bg_lmode": "1",
-     "bg_hue": "0", "bg_sat": "0", "bg_rgb": str(0x0000FF), "bg_bright": "50", "bg_flowing": "0", "live": "0"}
+     "bg_ct": "4000", "bg_hue": "0", "bg_sat": "0", "bg_rgb": str(0x0000FF), "bg_bright": "50", "bg_flowing": "0", "live": "0"}
 C = {"1": 0, "2": 0, "3": 1000, "4": 1000, "5": 65535, "6": 65535}
 
 def lines(s):
@@ -23,8 +23,12 @@ def do(m, p):
         assert on and isinstance(p[0], int) and 0 <= p[0] <= 359 and 0 <= p[1] <= 100
         Y.update(bg_hue=str(p[0]), bg_sat=str(p[1]), bg_lmode="3")
     elif k == "set_bright": assert on and 1 <= p[0] <= 100; Y[pre + "bright"] = str(p[0])
-    elif k == "set_ct_abx": assert on and 2700 <= p[0] <= 6500; Y[pre + "ct"] = str(p[0])
-    elif k == "start_cf": assert len(p[2].split(",")) % 4 == 0; Y["bg_flowing"] = "1"
+    elif k == "set_ct_abx": assert on and 2700 <= p[0] <= 6500; Y[pre + "ct"] = str(p[0]); Y.update({"bg_lmode": "2"} if pre else {})
+    elif k == "set_rgb": assert on and 1 <= p[0] <= 0xFFFFFF; Y.update(bg_rgb=str(p[0]), bg_lmode="1")
+    elif k == "start_cf":
+        assert on and len(p[2].split(",")) % 4 == 0
+        # like the real thing may do: a finished flow is not reported in the properties
+        if pre: Y["bg_flowing"] = "1" if p[0] == 0 else "0"
     elif k == "stop_cf": Y["bg_flowing"] = "0"
     else: raise AssertionError(m)
 

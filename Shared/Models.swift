@@ -1,11 +1,26 @@
 import Foundation
 
+enum Part: String, CaseIterable { case top, main, tv }
+
 /// A colour as the lamps understand it. hue 0-360, sat 0-100, bright 1-100.
 struct Glow: Codable, Equatable, Hashable {
     var on = true
     var hue: Double = 250
     var sat: Double = 85
     var bright: Double = 80
+    /// A true white in kelvin; nil means the colour above
+    var white: Double?
+
+    mutating func paint(hue h: Double, sat s: Double) { hue = h; sat = s; white = nil }
+
+    /// The pure colour at full value, as 0xRRGGBB
+    var rgb: Int {
+        func ch(_ n: Double) -> Int {
+            let k = (n + hue / 60).truncatingRemainder(dividingBy: 6)
+            return Int(((1 - sat / 100 * max(0, min(k, 4 - k, 1))) * 255).rounded())
+        }
+        return ch(5) << 16 | ch(3) << 8 | ch(1)
+    }
 }
 
 struct MainLight: Codable, Equatable, Hashable {
@@ -28,6 +43,18 @@ struct Mood: Codable, Identifiable, Equatable, Hashable {
     /// Name of a 3D object from the art set; nil for the user's own moods
     var art: String?
     var state: RoomState
+
+    var symbol: String {
+        switch id {
+        case "movie": return "movieclapper.fill"
+        case "night": return "moon.stars.fill"
+        case "sunset": return "sunset.fill"
+        case "focus": return "book.fill"
+        case "party": return "party.popper.fill"
+        case "calm": return "flame.fill"
+        default: return "sparkles"
+        }
+    }
 
     static let builtIn: [Mood] = [
         Mood(id: "movie", name: "סרט", art: "movie", state: RoomState(

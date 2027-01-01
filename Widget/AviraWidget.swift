@@ -95,10 +95,51 @@ struct ColorsWidget: Widget {
     }
 }
 
+// MARK: - Control Center, Lock Screen and Action button
+
+struct PickMoodIntent: ControlConfigurationIntent {
+    static var title: LocalizedStringResource = "בחירת מצב"
+    @Parameter(title: "מצב") var mood: MoodEntity?
+}
+
+struct MoodControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        AppIntentControlConfiguration(kind: "moodControl", intent: PickMoodIntent.self) { c in
+            let all = RoomStore.shared.moods
+            let m = all.first { $0.id == c.mood?.id } ?? all[0]
+            ControlWidgetButton(action: SetMoodIntent(m)) {
+                Label(m.name, systemImage: m.symbol)
+            }
+        }
+        .displayName("מצב")
+        .description("מעביר את כל החדר למצב שבחרת")
+        .promptsForUserConfiguration()
+    }
+}
+
+struct TopControl: ControlWidget {
+    struct Provider: ControlValueProvider {
+        var previewValue: Bool { true }
+        func currentValue() async throws -> Bool { RoomStore.shared.state.top.on }
+    }
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "topControl", provider: Provider()) { on in
+            ControlWidgetToggle("צבע עליון", isOn: on, action: ToggleTopIntent()) { on in
+                Label(on ? "דולק" : "כבוי", systemImage: on ? "light.recessed.3.fill" : "light.recessed.3")
+            }
+            .tint(.purple)
+        }
+        .displayName("צבע עליון")
+        .description("מדליק ומכבה את הצבע שמעל מנורת התקרה")
+    }
+}
+
 @main
 struct AviraWidgets: WidgetBundle {
     var body: some Widget {
         MoodsWidget()
         ColorsWidget()
+        MoodControl()
+        TopControl()
     }
 }

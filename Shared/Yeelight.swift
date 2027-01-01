@@ -14,6 +14,11 @@ actor Yeelight {
     private var live: LiveChannel?
     private var liveFailedAt: Date?
     private var onChange: (() -> Void)?
+    /// What we last knew, so a light that is already on isn't switched on again (that is visible)
+    private var ringOn: Bool?
+    private var mainOn: Bool?
+    /// Counts writes; an older settle() gives up when something newer was sent
+    private var writes = 0
 
     init(host: String, port: UInt16 = Yeelight.port) {
         self.host = host
@@ -34,6 +39,13 @@ actor Yeelight {
         opening = nil
         live?.close()
         live = nil
+        ringOn = nil
+        mainOn = nil
+    }
+
+    private func note(_ p: [String: Any]) {
+        if let v = p["bg_power"] as? String { ringOn = v == "on" }
+        if let v = p["main_power"] as? String { mainOn = v == "on" }
     }
 
     private func ensure(timeout: Double) async throws -> LineClient {
@@ -42,7 +54,11 @@ actor Yeelight {
         guard !host.isEmpty else { throw LampError.noAddress }
         let c = LineClient(host: host, port: portNumber, idKey: "id")
         let f = onChange
-        c.onEvent = { if $0["method"] as? String == "props" { f?() } }
+        c.onEvent = { [weak self] o in
+            guard o["method"] as? String == "props" else { return }
+            if let p = o["params"] as? [String: Any] { Task { await self?.note(p) } }
+            f?()
+        }
         let t = Task { try await c.open(timeout: timeout); return c }
         opening = t
         defer { opening = nil }
@@ -80,7 +96,7 @@ actor Yeelight {
     // MARK: - Reading
 
     private static let props = ["main_power", "power", "bright", "ct",
-                                "bg_power", "bg_lmode", "bg_hue", "bg_sat", "bg_rgb", "bg_bright", "bg_flowing"]
+                                "bg_power", "bg_lmode", "bg_hue", "bg_sat", "bg_rgb", "bg_ct", "bg_bright", "bg_flowing"]
 
     func read(into s: RoomState) async throws -> RoomState {
         let v = try await call("get_prop", Self.props).map { "\($0)" }
@@ -93,16 +109,21 @@ actor Yeelight {
         if let k = Double(p["ct"] ?? ""), k > 0 { s.main.kelvin = min(6500, max(2700, k)) }
         s.top.on = p["bg_power"] == "on"
         if let b = Double(p["bg_bright"] ?? ""), b > 0 { s.top.bright = b }
-        let flowing = p["bg_flowing"] == "1"
-        if !flowing {
+        ringOn = s.top.on
+        mainOn = s.main.on
+        if p["bg_flowing"] != "1" {
             s.flow = false
             switch p["bg_lmode"] {
             case "1":
-                if let rgb = Int(p["bg_rgb"] ?? ""), rgb > 0 { (s.top.hue, s.top.sat) = Self.hueSat(rgb) }
+                // Converting back loses a little; keep our own numbers when they mean the same colour
+                if let rgb = Int(p["bg_rgb"] ?? ""), rgb > 0, s.top.white != nil || rgb != s.top.rgb {
+                    let (h, sa) = Self.hueSat(rgb)
+                    s.top.paint(hue: h, sat: sa)
+                }
             case "2":
-                s.top.sat = 0
+                if let k = Double(p["bg_ct"] ?? ""), k > 0 { s.top.white = k }
             default:
-                if let h = Double(p["bg_hue"] ?? ""), let sa = Double(p["bg_sat"] ?? "") { s.top.hue = h; s.top.sat = sa }
+                if let h = Double(p["bg_hue"] ?? ""), let sa = Double(p["bg_sat"] ?? "") { s.top.paint(hue: h, sat: sa) }
             }
         }
         return s
@@ -121,33 +142,81 @@ actor Yeelight {
 
     private func i(_ v: Double, _ lo: Int, _ hi: Int) -> Int { min(hi, max(lo, Int(v.rounded()))) }
 
-    func setMain(_ m: MainLight, topStays top: Glow?) async throws {
-        if m.on {
-            try await call("set_power", ["on", "smooth", 400, 1])
-            try await call("set_ct_abx", [i(m.kelvin, 2700, 6500), "smooth", 400])
-            try await call("set_bright", [i(m.bright, 1, 100), "smooth", 400])
-        } else {
-            try await call("set_power", ["off", "smooth", 400])
+    /// How long the room takes to change, on screen and in the lamp
+    static let fade = 600
+
+    private func knowPower() async { if ringOn == nil || mainOn == nil { _ = try? await read(into: RoomState()) } }
+
+    /// Colour and brightness travel together in ONE command. Sent as two, the second cuts off the
+    /// fade of the first and the light jumps. A "flow" of one step that stays at its end does it.
+    private func glide(_ prefix: String, _ mode: Int, _ value: Int, _ bright: Int) async throws {
+        do {
+            try await call(prefix + "start_cf", [1, 1, "\(Self.fade),\(mode),\(value),\(bright)"])
+        } catch LampError.rejected {
+            try await call(prefix + (mode == 1 ? "set_rgb" : "set_ct_abx"), [value, "smooth", Self.fade])
+            try await call(prefix + "set_bright", [bright, "smooth", Self.fade])
         }
+    }
+
+    func setMain(_ m: MainLight, topStays top: Glow?) async throws {
+        writes += 1
+        await knowPower()
+        if m.on {
+            if mainOn != true { try await call("set_power", ["on", "smooth", Self.fade, 1]) }
+            try await glide("", 2, i(m.kelvin, 2700, 6500), i(m.bright, 1, 100))
+        } else if mainOn != false {
+            try await call("set_power", ["off", "smooth", 800])
+        }
+        let changed = mainOn != m.on
+        mainOn = m.on
         // Switching the main light can drag the ring along with it, so put the ring back
-        if let top { try await call("bg_set_power", [top.on ? "on" : "off", "smooth", 400]) }
+        if let top, changed { try await call("bg_set_power", [top.on ? "on" : "off", "smooth", 400]) }
     }
 
     func setTop(_ g: Glow) async throws {
+        writes += 1
+        await knowPower()
         guard g.on else {
-            try await call("bg_set_power", ["off", "smooth", 400])
+            try await call("bg_set_power", ["off", "smooth", 800])
+            ringOn = false
             return
         }
-        try await call("bg_set_power", ["on", "smooth", 400])
-        try await call("bg_set_hsv", [i(g.hue, 0, 359), i(g.sat, 0, 100), "smooth", 400])
-        try await call("bg_set_bright", [i(g.bright, 1, 100), "smooth", 400])
+        if ringOn != true { try await call("bg_set_power", ["on", "smooth", Self.fade]) }
+        ringOn = true
+        let b = i(g.bright, 1, 100)
+        if let k = g.white { try await glide("bg_", 2, i(k, 2700, 6500), b) } else { try await glide("bg_", 1, max(1, g.rgb), b) }
     }
 
-    func apply(_ s: RoomState, wasFlowing: Bool) async throws {
-        if wasFlowing { _ = try? await call("bg_stop_cf") }
-        try await setMain(s.main, topStays: nil)
+    /// After a glide, states the same values plainly, so that the lamp also reports them
+    /// (to HomeKit, to Google and back to us). Nothing visible happens.
+    func settle(main: MainLight?, top: Glow?) async {
+        let mine = writes
+        try? await Task.sleep(nanoseconds: UInt64(Self.fade + 150) * 1_000_000)
+        func stale() -> Bool { mine != writes }
+        if let m = main, m.on {
+            if stale() { return }
+            _ = try? await call("set_ct_abx", [i(m.kelvin, 2700, 6500), "sudden", 0])
+            if stale() { return }
+            _ = try? await call("set_bright", [i(m.bright, 1, 100), "sudden", 0])
+        }
+        if let g = top, g.on {
+            if stale() { return }
+            if let k = g.white { _ = try? await call("bg_set_ct_abx", [i(k, 2700, 6500), "sudden", 0]) }
+            else { _ = try? await call("bg_set_rgb", [max(1, g.rgb), "sudden", 0]) }
+            if stale() { return }
+            _ = try? await call("bg_set_bright", [i(g.bright, 1, 100), "sudden", 0])
+        }
+    }
+
+    func apply(_ s: RoomState, wasFlowing: Bool, parts: Set<Part> = Set(Part.allCases)) async throws {
+        if wasFlowing && parts.contains(.top) { _ = try? await call("bg_stop_cf") }
+        if parts.contains(.main) { try await setMain(s.main, topStays: parts.contains(.top) ? nil : s.top) }
+        guard parts.contains(.top) else { return }
+        // The main light may have pulled the ring with it
+        if parts.contains(.main) { ringOn = nil }
         try await setTop(s.top)
         if s.flow && s.top.on {
+            writes += 1
             let b = i(s.top.bright, 1, 100)
             let step = [0xFF00AA, 0x7A00FF, 0x0060FF, 0x00FFC8, 0x38FF00, 0xFFB000, 0xFF2000]
                 .map { "1600,1,\($0),\(b)" }.joined(separator: ",")
@@ -188,25 +257,31 @@ actor Yeelight {
 
     /// One step while the finger is moving; only what changed is sent
     func step(top new: Glow, from old: Glow?) async throws {
+        writes += 1
         var cmds: [(String, [Any])] = []
-        if old?.on != true { cmds.append(("bg_set_power", ["on", "sudden", 0])) }
-        if old == nil || old!.hue != new.hue || old!.sat != new.sat {
-            cmds.append(("bg_set_hsv", [i(new.hue, 0, 359), i(new.sat, 0, 100), "smooth", 120]))
+        // Each step fades a little longer than the gap to the next one, so they join into one movement
+        let ms = isLive ? 260 : 650
+        if old?.on != true && ringOn != true { cmds.append(("bg_set_power", ["on", "smooth", 200])); ringOn = true }
+        if old == nil || old!.rgb != new.rgb || old!.white != new.white {
+            if let k = new.white { cmds.append(("bg_set_ct_abx", [i(k, 2700, 6500), "smooth", ms])) }
+            else { cmds.append(("bg_set_rgb", [max(1, new.rgb), "smooth", ms])) }
         }
-        if old == nil || old!.bright != new.bright {
-            cmds.append(("bg_set_bright", [i(new.bright, 1, 100), "smooth", 120]))
+        if old == nil || i(old!.bright, 1, 100) != i(new.bright, 1, 100) {
+            cmds.append(("bg_set_bright", [i(new.bright, 1, 100), "smooth", ms]))
         }
         try await send(cmds)
     }
 
     func step(main new: MainLight, from old: MainLight?) async throws {
+        writes += 1
         var cmds: [(String, [Any])] = []
-        if old?.on != true { cmds.append(("set_power", ["on", "sudden", 0, 1])) }
-        if old == nil || old!.kelvin != new.kelvin {
-            cmds.append(("set_ct_abx", [i(new.kelvin, 2700, 6500), "smooth", 120]))
+        let ms = isLive ? 260 : 650
+        if old?.on != true && mainOn != true { cmds.append(("set_power", ["on", "smooth", 200, 1])); mainOn = true }
+        if old == nil || i(old!.kelvin, 2700, 6500) != i(new.kelvin, 2700, 6500) {
+            cmds.append(("set_ct_abx", [i(new.kelvin, 2700, 6500), "smooth", ms]))
         }
-        if old == nil || old!.bright != new.bright {
-            cmds.append(("set_bright", [i(new.bright, 1, 100), "smooth", 120]))
+        if old == nil || i(old!.bright, 1, 100) != i(new.bright, 1, 100) {
+            cmds.append(("set_bright", [i(new.bright, 1, 100), "smooth", ms]))
         }
         try await send(cmds)
     }

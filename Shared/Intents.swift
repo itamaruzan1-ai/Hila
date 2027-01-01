@@ -6,9 +6,9 @@ struct RoomError: Error, CustomLocalizedStringResourceConvertible {
     var localizedStringResource: LocalizedStringResource { "\(text)" }
 }
 
-private func run(_ s: RoomState, mood: String?) async throws {
-    let r = await RoomControl.apply(s, mood: mood)
-    if r.allFailed { throw RoomError(text: "לא הצלחתי להגיע לאורות. האייפון מחובר לרשת של הבית?") }
+private func run(_ s: RoomState, mood: String?, parts: Set<Part> = Set(Part.allCases)) async throws {
+    let r = await RoomControl.apply(s, mood: mood, parts: parts)
+    if r.allFailed || (parts == [.top] && r.lampError != nil) { throw RoomError(text: "לא הצלחתי להגיע לאורות. האייפון מחובר לרשת של הבית?") }
 }
 
 struct MoodEntity: AppEntity {
@@ -87,10 +87,13 @@ struct SetColorIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         var s = RoomStore.shared.state
         let (h, sa) = color.hueSat
+        let wasFlowing = s.flow
         s.flow = false
-        if target != .tv { s.top = Glow(on: true, hue: h, sat: sa, bright: max(20, s.top.bright)) }
-        if target != .top { s.tv = Glow(on: true, hue: h, sat: sa, bright: max(20, s.tv.bright)) }
-        try await run(s, mood: nil)
+        let w: Double? = color == .white ? 4000 : nil
+        if target != .tv { s.top = Glow(on: true, hue: h, sat: sa, bright: max(20, s.top.bright), white: w) }
+        if target != .top { s.tv = Glow(on: true, hue: h, sat: sa, bright: max(20, s.tv.bright), white: w) }
+        // The main light is left as it is; someone may have changed it from HomeKit
+        try await run(s, mood: nil, parts: wasFlowing || target == .both ? [.top, .tv] : target == .top ? [.top] : [.tv])
         return .result()
     }
 }
@@ -102,6 +105,20 @@ struct AllOffIntent: AppIntent {
         var s = RoomStore.shared.state
         s.main.on = false; s.top.on = false; s.tv.on = false; s.flow = false
         try await run(s, mood: nil)
+        return .result()
+    }
+}
+
+/// Control Center switch for the ceiling lamp's coloured ring
+struct ToggleTopIntent: SetValueIntent {
+    static var title: LocalizedStringResource = "צבע עליון"
+    @Parameter(title: "דולק") var value: Bool
+    func perform() async throws -> some IntentResult {
+        var s = RoomStore.shared.state
+        s.top.on = value
+        let parts: Set<Part> = s.flow ? [.top, .tv] : [.top]
+        s.flow = false
+        try await run(s, mood: nil, parts: parts)
         return .result()
     }
 }

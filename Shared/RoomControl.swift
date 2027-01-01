@@ -23,15 +23,19 @@ enum RoomControl {
         await tv.setHost(RoomStore.shared.tvHost)
     }
 
-    /// Sets the whole room; both lights change at the same time
+    /// Sets the room, or only some of its lights; all change at the same time
     @discardableResult
-    static func apply(_ s: RoomState, mood: String?) async -> Outcome {
+    static func apply(_ s: RoomState, mood: String?, parts: Set<Part> = Set(Part.allCases)) async -> Outcome {
         await syncHosts()
         let was = RoomStore.shared.state.flow
         RoomStore.shared.state = s
         RoomStore.shared.currentMood = mood
-        async let a = attempt { try await lamp.apply(s, wasFlowing: was) }
-        async let b = attempt { try await tv.apply(s.tv, flow: s.flow) }
+        async let a = attempt { 
+            guard parts != [.tv] else { return }
+            try await lamp.apply(s, wasFlowing: was, parts: parts)
+            if !s.flow { await lamp.settle(main: parts.contains(.main) ? s.main : nil, top: parts.contains(.top) ? s.top : nil) }
+        }
+        async let b = attempt { if parts.contains(.tv) { try await tv.apply(s.tv, flow: s.flow) } }
         let r = await Outcome(lampError: a, tvError: b)
         reloadWidgets()
         return r
@@ -40,6 +44,7 @@ enum RoomControl {
     static func reloadWidgets() {
         #if os(iOS)
         WidgetCenter.shared.reloadAllTimelines()
+        ControlCenter.shared.reloadAllControls()
         #endif
     }
 }

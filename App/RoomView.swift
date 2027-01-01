@@ -4,24 +4,35 @@ struct RoomView: View {
     @ObservedObject var model: RoomModel
     /// The preview renderer can't draw scroll views
     var still = false
+    @Environment(\.accessibilityReduceMotion) private var calm
+    @Namespace private var tabs
     @State private var showSettings = false
     @State private var naming = false
     @State private var newName = ""
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             header
-            RoomStage(state: model.state, part: model.part, lampLink: model.lampLink, tvLink: model.tvLink,
-                      onLamp: { select(model.part == .top ? .main : .top) }, onTV: { select(.tv) })
+            RoomStage(state: model.state, part: model.part, accent: model.accent,
+                      lampLink: model.lampLink, tvLink: model.tvLink,
+                      onSelect: { lamp in choose { lamp ? model.selectLamp() : model.select(.tv) } },
+                      onToggle: { model.toggle(model.part) })
                 .frame(minHeight: 190)
-                // Light spills under the header and the panel
-                .padding(.vertical, -18)
                 .zIndex(-1)
             moods
-            panel.padding(.horizontal, 14)
+            panel.padding(.horizontal, 10)
         }
         .padding(.bottom, 6)
-        .background(Color.ink.ignoresSafeArea())
+        .background {
+            ZStack {
+                Color.ink
+                // The whole room takes on a little of the light being changed
+                model.accent
+                    .mask(EllipticalGradient(colors: [.white, .clear], center: .bottom, startRadiusFraction: 0, endRadiusFraction: 0.85))
+                    .opacity(model.isOn(model.part) ? 0.14 : 0.04)
+            }
+            .ignoresSafeArea()
+        }
         .environment(\.layoutDirection, .rightToLeft)
         .environment(\.locale, Locale(identifier: "he"))
         .foregroundStyle(.white)
@@ -41,35 +52,41 @@ struct RoomView: View {
         }
     }
 
-    private func select(_ p: Part) { withAnimation(.snappy(duration: 0.25)) { model.part = p } }
+    private func choose(_ f: () -> Void) { withAnimation(.snappy(duration: 0.35)) { f() } }
+    private func fade(_ f: () -> Void) { withAnimation(.easeInOut(duration: 0.6)) { f() } }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            Text("אווירה").font(.system(size: 26, weight: .bold, design: .rounded))
+        HStack(spacing: 8) {
+            Text("אווירה").font(.system(size: 28, weight: .bold, design: .rounded))
             Spacer()
-            circleKey("power", "כיבוי הכול") { model.allOff() }
-                .opacity(model.anyOn ? 1 : 0.35).disabled(!model.anyOn)
-            circleKey("gearshape.fill", "הגדרות") { showSettings = true }
+            Button { model.allOff() } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "power").font(.system(size: 14, weight: .semibold))
+                    Text("כיבוי הכול").font(.system(size: 14, weight: .semibold, design: .rounded))
+                }
+                .padding(.horizontal, 14).frame(height: 40)
+                .modifier(Glass(radius: 20)).contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .opacity(model.anyOn ? 1 : 0.4).disabled(!model.anyOn)
+            .accessibilityHint("מכבה את כל התאורה בחדר")
+            Button { showSettings = true } label: {
+                Image(systemName: "gearshape.fill").font(.system(size: 16, weight: .semibold))
+                    .frame(width: 40, height: 40).modifier(Glass(radius: 20)).contentShape(Circle())
+            }
+            .buttonStyle(.plain).accessibilityLabel("הגדרות")
         }
         .padding(.horizontal, 20).padding(.top, 6)
     }
 
-    private func circleKey(_ icon: String, _ label: String, _ f: @escaping () -> Void) -> some View {
-        Button(action: f) {
-            Image(systemName: icon).font(.system(size: 16, weight: .semibold))
-                .frame(width: 42, height: 42).modifier(Glass(radius: 21)).contentShape(Circle())
-        }
-        .buttonStyle(.plain).accessibilityLabel(label)
-    }
-
     @ViewBuilder private var moods: some View {
         if still { moodRow } else {
-            ScrollView(.horizontal) { moodRow }.scrollIndicators(.hidden)
+            ScrollView(.horizontal) { moodRow }.scrollIndicators(.hidden).padding(.vertical, -8)
         }
     }
 
     private var moodRow: some View {
-        HStack(spacing: 9) {
+        HStack(spacing: 4) {
             ForEach(model.moods) { m in
                 MoodTile(mood: m, selected: model.moodID == m.id) { model.apply(m) }
                     .contextMenu {
@@ -84,120 +101,151 @@ struct RoomView: View {
             Button { newName = ""; naming = true } label: {
                 VStack(spacing: 5) {
                     Image(systemName: "plus").font(.system(size: 22, weight: .medium)).frame(width: 50, height: 50)
-                    Text("שמירה").font(.system(size: 13, weight: .medium, design: .rounded))
+                    Text("שמירה").font(.system(size: 13, design: .rounded))
                 }
                 .foregroundStyle(.white.opacity(0.7))
-                .frame(width: 76, height: 90)
-                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .strokeBorder(.white.opacity(0.2), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+                .frame(width: 74, height: 86)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("שמירת מצב חדש")
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 12).padding(.vertical, 8)
     }
 
     // MARK: - Panel
 
     private var panel: some View {
-        VStack(spacing: 14) {
-            HStack(spacing: 4) {
-                ForEach(Part.allCases, id: \.self) { p in
-                    Button { select(p) } label: {
-                        HStack(spacing: 6) {
-                            Circle().fill(dot(p)).frame(width: 8, height: 8)
-                            Text(p.title).font(.system(size: 14, weight: .semibold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.8)
-                        }
-                        .foregroundStyle(.white.opacity(model.part == p ? 1 : 0.6))
-                        .frame(maxWidth: .infinity).frame(height: 36)
-                        .background(Capsule().fill(.white.opacity(model.part == p ? 0.17 : 0)))
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(model.part == p ? .isSelected : [])
+        let p = model.part, isMain = p == .main
+        let shape = RoundedRectangle(cornerRadius: 36, style: .continuous)
+        return VStack(spacing: 10) {
+            titleRow
+            HStack(spacing: 0) {
+                ZStack {
+                    if isMain { warmth.transition(change) } else { wheel.transition(change) }
                 }
-            }
-            .padding(4).background(Capsule().fill(.black.opacity(0.3)))
-
-            if model.part == .main { mainControls } else { colorControls }
-        }
-        .padding(14)
-        .modifier(Glass())
-    }
-
-    private func dot(_ p: Part) -> Color {
-        guard model.isOn(p) else { return .white.opacity(0.2) }
-        return p == .main ? model.state.main.color : model.glow(p).color
-    }
-
-    private static let swatches: [(Double, Double)] = [(0, 100), (22, 100), (45, 95), (120, 95), (172, 90), (228, 95), (272, 90), (325, 78)]
-
-    private var colorControls: some View {
-        let p = model.part, g = model.glow(p)
-        return VStack(spacing: 14) {
-            HStack(spacing: 16) {
-                ColorWheel(hue: g.hue, sat: g.sat, dim: !g.on) { h, s, end in
-                    model.edit(p, final: end) { $0.hue = h; $0.sat = s }
-                }
-                .frame(width: 172, height: 172)
+                .frame(width: isMain ? 118 : 164)
+                Spacer(minLength: 8)
+                // The same slider stays and widens while its neighbour changes
+                brightness.frame(width: isMain ? 118 : 66)
+                Spacer(minLength: 8)
                 VStack(spacing: 10) {
-                    power(p, tint: g.color, lightText: g.needsLightText)
-                    RoundKey(icon: "link", title: model.linked ? "מחוברים" : "חיבור", on: model.linked) { model.setLinked(!model.linked) }
+                    RoundKey(icon: "power", title: model.isOn(p) ? "דולק" : "כבוי", on: model.isOn(p), tint: model.accent) { model.toggle(p) }
+                    if !isMain {
+                        RoundKey(icon: "link", title: model.linked ? "מסונכרן" : "נפרד", on: model.linked, tint: model.accent) {
+                            fade { model.setLinked(!model.linked) }
+                        }
                         .accessibilityHint("אותו צבע בתקרה ובטלוויזיה")
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 8) {
-                        ForEach(Self.swatches, id: \.0) { h, s in
-                            Button { model.edit(p, final: true) { $0.hue = h; $0.sat = s } } label: {
-                                Circle().fill(Color(hue: h / 360, saturation: s / 100 * 0.95, brightness: 1))
-                                    .frame(width: 27, height: 27)
-                                    .frame(maxWidth: .infinity).contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain).accessibilityLabel("צבע")
-                        }
+                        .transition(change)
                     }
                 }
             }
-            LightSlider(value: (g.bright - 1) / 99, icon: "sun.max.fill", text: g.on ? "\(Int(g.bright.rounded()))%" : "כבוי",
-                        colors: [g.color.opacity(0.95), g.color.opacity(0.35)], dim: !g.on, label: "בהירות") { v, end in
-                model.edit(p, final: end) { $0.bright = 1 + v * 99 }
+            .frame(height: 164)
+            ZStack {
+                if isMain { warmSwatches.transition(.opacity) } else { colorSwatches.transition(.opacity) }
+            }
+            .frame(height: 40)
+        }
+        .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 12)
+        .background {
+            ZStack {
+                shape.fill(.white.opacity(0.035))
+                model.accent.mask(shape.fill(LinearGradient(colors: [.white.opacity(0.17), .white.opacity(0.07)], startPoint: .top, endPoint: .bottom)))
+                shape.strokeBorder(model.accent.opacity(0.2), lineWidth: 1)
             }
         }
     }
 
-    private var mainControls: some View {
+    private var change: AnyTransition { calm ? .opacity : .opacity.combined(with: .scale(scale: 0.9)) }
+
+    private var titleRow: some View {
+        let p = model.part, on = model.isOn(p)
+        let b = p == .main ? model.state.main.bright : model.glow(p).bright
+        return HStack(spacing: 8) {
+            Text(p == .tv ? "טלוויזיה" : "תאורת תקרה")
+                .font(.system(size: 19, weight: .bold, design: .rounded)).lineLimit(1).fixedSize()
+            Text(on ? "\(Int(b.rounded()))%" : "כבוי")
+                .font(.system(size: 15, design: .rounded)).monospacedDigit().foregroundStyle(.white.opacity(0.6))
+            Spacer(minLength: 4)
+            if p != .tv {
+                HStack(spacing: 0) {
+                    tab("צבע", .top)
+                    tab("אור ראשי", .main)
+                }
+                .padding(3).background(Capsule().fill(.black.opacity(0.28)))
+                .transition(.opacity)
+            }
+        }
+        .frame(height: 38)
+    }
+
+    private func tab(_ name: String, _ p: Part) -> some View {
+        Button { choose { model.select(p) } } label: {
+            Text(name).font(.system(size: 13, weight: .semibold, design: .rounded)).lineLimit(1).fixedSize()
+                .foregroundStyle(.white.opacity(model.part == p ? 1 : 0.6))
+                .padding(.horizontal, 12).frame(height: 32)
+                .background { if model.part == p { Capsule().fill(.white.opacity(0.18)).matchedGeometryEffect(id: "tab", in: tabs) } }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(model.part == p ? .isSelected : [])
+    }
+
+    private var wheel: some View {
+        ColorWheel(glow: model.glow(model.part)) { h, s, end in
+            model.edit(model.part, final: end) { $0.paint(hue: h, sat: s) }
+        }
+        .frame(width: 154, height: 154)
+    }
+
+    private var warmth: some View {
         let m = model.state.main
-        return VStack(spacing: 14) {
-            power(.main, tint: m.color)
-            HStack(spacing: 8) {
-                ForEach([(2700.0, "נר"), (3500.0, "חם"), (4500.0, "טבעי"), (6500.0, "יום")], id: \.0) { k, name in
-                    let near = abs(m.kelvin - k) < 200
-                    Button { model.editMain(final: true) { $0.kelvin = k } } label: {
-                        VStack(spacing: 6) {
-                            Circle().fill(MainLight.tint(k)).frame(width: 34, height: 34)
-                                .overlay(Circle().strokeBorder(.white, lineWidth: near ? 3 : 0).padding(-4))
-                            Text(name).font(.system(size: 13, weight: near ? .bold : .medium, design: .rounded))
-                                .foregroundStyle(.white.opacity(near ? 1 : 0.7))
-                        }
-                        .frame(maxWidth: .infinity).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .frame(height: 70)
-            LightSlider(value: (m.kelvin - 2700) / 3800, icon: "thermometer.medium", text: "\(Int((m.kelvin / 100).rounded()) * 100)K",
-                        colors: [MainLight.tint(2700), MainLight.tint(4600), MainLight.tint(6500)], scale: true,
-                        dim: !m.on, label: "גוון האור") { v, end in
-                model.editMain(final: end) { $0.kelvin = 2700 + v * 3800 }
-            }
-            LightSlider(value: (m.bright - 1) / 99, icon: "sun.max.fill", text: m.on ? "\(Int(m.bright.rounded()))%" : "כבוי",
-                        colors: [m.color.opacity(0.9), m.color.opacity(0.3)], dim: !m.on, label: "בהירות") { v, end in
-                model.editMain(final: end) { $0.bright = 1 + v * 99 }
-            }
+        return TallSlider(value: (m.kelvin - 2700) / 3800, color: m.color, on: m.on,
+                          scale: [MainLight.tint(6500), MainLight.tint(4600), MainLight.tint(2700)],
+                          icon: "thermometer.medium", label: "גוון האור", spoken: "\(Int((m.kelvin / 100).rounded()) * 100) קלווין") { v, end in
+            model.editMain(final: end) { $0.kelvin = 2700 + v * 3800 }
         }
-        .frame(height: 228)
     }
 
-    private func power(_ p: Part, tint: Color, lightText: Bool = false) -> some View {
-        RoundKey(icon: "power", title: model.isOn(p) ? "דולק" : "כבוי", on: model.isOn(p), tint: tint, lightText: lightText) { model.toggle(p) }
+    private var brightness: some View {
+        let p = model.part
+        let b = p == .main ? model.state.main.bright : model.glow(p).bright
+        return TallSlider(value: b / 100, color: model.accent, on: model.isOn(p), icon: "sun.max.fill",
+                          label: "בהירות", spoken: model.isOn(p) ? "\(Int(b.rounded()))%" : "כבוי") { v, end in
+            let n = max(1, v * 100)
+            if p == .main { model.editMain(final: end) { $0.bright = n } } else { model.edit(p, final: end) { $0.bright = n } }
+        }
+    }
+
+    private static let whites: [(Double, String)] = [(2700, "לבן חם"), (4000, "לבן טבעי"), (6500, "לבן קר")]
+    private static let colors: [(Double, Double, String)] = [
+        (0, 100, "אדום"), (28, 100, "כתום"), (150, 90, "ירוק"), (228, 95, "כחול"), (285, 85, "סגול")]
+
+    private var colorSwatches: some View {
+        let p = model.part, g = model.glow(p)
+        return HStack(spacing: 0) {
+            ForEach(Self.whites, id: \.0) { k, name in
+                Swatch(color: MainLight.tint(k), name: name, chosen: g.on && g.white.map { abs($0 - k) < 60 } == true) {
+                    fade { model.edit(p, final: true) { $0.white = k } }
+                }
+            }
+            ForEach(Self.colors, id: \.0) { h, s, name in
+                Swatch(color: Color(hue: h / 360, saturation: s / 100 * 0.95, brightness: 1), name: name,
+                       chosen: g.on && g.white == nil && abs(g.hue - h) < 1.5 && abs(g.sat - s) < 1.5) {
+                    fade { model.edit(p, final: true) { $0.paint(hue: h, sat: s) } }
+                }
+            }
+        }
+    }
+
+    private var warmSwatches: some View {
+        let m = model.state.main
+        return HStack(spacing: 0) {
+            ForEach([(2700.0, "נר"), (3300.0, "חם"), (4000.0, "טבעי"), (5000.0, "בהיר"), (6500.0, "אור יום")], id: \.0) { k, name in
+                Swatch(color: MainLight.tint(k), name: name, chosen: m.on && abs(m.kelvin - k) < 60) {
+                    fade { model.editMain(final: true) { $0.kelvin = k } }
+                }
+            }
+        }
     }
 }

@@ -6,16 +6,10 @@ extension Color {
 
 extension Glow {
     /// The light as seen in the room; strength is carried by opacity, not by darkening
-    var color: Color { Color(hue: hue / 360, saturation: sat / 100 * 0.95, brightness: 1) }
-    var strength: Double { on ? 0.35 + 0.65 * bright / 100 : 0 }
-    /// Blue and purple need white text on them
-    var needsLightText: Bool {
-        func ch(_ n: Double) -> Double {
-            let k = (n + hue / 60).truncatingRemainder(dividingBy: 6)
-            return 1 - sat / 100 * 0.95 * max(0, min(k, 4 - k, 1))
-        }
-        return 0.299 * ch(5) + 0.587 * ch(3) + 0.114 * ch(1) < 0.45
+    var color: Color {
+        white.map(MainLight.tint) ?? Color(hue: hue / 360, saturation: sat / 100 * 0.95, brightness: 1)
     }
+    var strength: Double { on ? 0.35 + 0.65 * bright / 100 : 0 }
 }
 
 extension MainLight {

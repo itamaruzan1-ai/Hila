@@ -17,6 +17,17 @@ jobs:
           python3 Tests/fake_lamps.py > /tmp/lamps.log 2>&1 &
           sleep 1
           /tmp/ptest || { tail -60 /tmp/lamps.log; exit 1; }
+  compile:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+      - name: Type-check for the phone
+        run: |
+          S=$(xcrun --sdk iphoneos --show-sdk-path)
+          swiftc -typecheck -suppress-warnings -swift-version 5 -parse-as-library -sdk $S -target arm64-apple-ios18.0 Shared/*.swift App/*.swift
+          swiftc -typecheck -suppress-warnings -swift-version 5 -parse-as-library -application-extension -sdk $S -target arm64-apple-ios18.0 Shared/*.swift Widget/*.swift
   draw:
     strategy: { fail-fast: false, matrix: { os: [macos-14, macos-15, macos-26] } }
     runs-on: ${{ matrix.os }} # drawing needs Metal, which the Intel machines lack

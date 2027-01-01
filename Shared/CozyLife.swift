@@ -11,6 +11,8 @@ actor CozyLife {
     private var opening: Task<LineClient, Error>?
     private var lastSN = 0
     private var onChange: (() -> Void)?
+    /// Whether this strip has white LEDs (attribute 3); learned on the first read
+    private var hasWhite: Bool?
 
     init(host: String, port: UInt16 = CozyLife.port) {
         self.host = host
@@ -78,10 +80,19 @@ actor CozyLife {
         var g = g
         if let p = n("1") { g.on = p > 0 }
         if let b = n("4"), b <= 1000 { g.bright = max(1, b / 10) }
-        // 65535 means "not in use"; then the strip shows plain white
-        if let h = n("5"), let s = n("6"), h <= 360, s <= 1000 { g.hue = h; g.sat = s / 10 }
-        else if n("3").map({ $0 <= 1000 }) == true { g.sat = 0 }
+        hasWhite = n("3") != nil
+        // 65535 means "not in use"
+        if let h = n("5"), let s = n("6"), h <= 360, s <= 1000 {
+            // A strip without white LEDs shows our whites as a pale colour; keep calling it white
+            if let k = g.white, hasWhite == false, Self.pale(k) == (Int(h), Int(s)) { g.white = k }
+            else { g.paint(hue: h, sat: s / 10) }
+        } else if let t = n("3"), t <= 1000 { g.white = 2700 + t * 3.8 }
         return (g, (n("2") ?? 0) > 0)
+    }
+
+    private static func pale(_ kelvin: Double) -> (Int, Int) {
+        let t = min(1, max(0, (kelvin - 2700) / 3800))
+        return t < 0.75 ? (30, Int((1 - t / 0.75) * 550)) : (215, Int((t - 0.75) / 0.25 * 150))
     }
 
     func apply(_ g: Glow, flow: Bool = false) async throws {
@@ -92,6 +103,14 @@ actor CozyLife {
             let scene = "03" + [325, 269, 217, 167, 107, 41, 8]
                 .map { String(format: "%04X03E8FFFF", $0) }.joined()
             return try await set(["1": 1, "2": 1, "4": b, "7": scene, "8": 500])
+        }
+        if let k = g.white {
+            if hasWhite == nil { _ = try await read(into: g) }
+            if hasWhite == true {
+                return try await set(["1": 1, "2": 0, "4": b, "3": Int(min(1000, max(0, (k - 2700) / 3.8)).rounded())])
+            }
+            let (h, s) = Self.pale(k)
+            return try await set(["1": 1, "2": 0, "4": b, "5": h, "6": s])
         }
         try await set(["1": 1, "2": 0, "4": b,
                        "5": Int(g.hue.rounded()) % 360,

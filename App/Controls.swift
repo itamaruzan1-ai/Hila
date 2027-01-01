@@ -6,40 +6,44 @@ struct Glass: ViewModifier {
         content
             .background(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(LinearGradient(colors: [.white.opacity(0.11), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom))
+                    .fill(LinearGradient(colors: [.white.opacity(0.13), .white.opacity(0.06)], startPoint: .top, endPoint: .bottom))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.04)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
+                    .strokeBorder(.white.opacity(0.13), lineWidth: 1)
             )
     }
 }
 
-/// Hue around, saturation outwards
+/// Hue around, saturation outwards. Lit from above like the rest of the 3D set.
 struct ColorWheel: View {
-    let hue: Double
-    let sat: Double
-    let dim: Bool
+    let glow: Glow
     let onChange: (Double, Double, Bool) -> Void
 
     var body: some View {
         GeometryReader { geo in
             let d = min(geo.size.width, geo.size.height), r = d / 2
-            let a = hue * .pi / 180, k = sat / 100 * (r - 14)
+            let a = glow.hue * .pi / 180, k = glow.white == nil ? glow.sat / 100 * (r - 14) : 0
             ZStack {
                 Circle().fill(AngularGradient(
                     colors: (0...12).map { Color(hue: Double($0) / 12, saturation: 0.95, brightness: 1) }, center: .center))
-                Circle().fill(RadialGradient(colors: [.white, .white.opacity(0)], center: .center, startRadius: 0, endRadius: r * 0.92))
-                Circle().strokeBorder(.white.opacity(0.25), lineWidth: 1)
+                Circle().fill(RadialGradient(colors: [.white, .white.opacity(0)], center: .center, startRadius: 0, endRadius: r * 0.9))
+                // Depth: shade gathering at the lower edge, a soft light at the upper one
+                Circle().fill(RadialGradient(stops: [
+                    .init(color: .clear, location: 0.82), .init(color: .black.opacity(0.26), location: 1),
+                ], center: UnitPoint(x: 0.5, y: 0.45), startRadius: 0, endRadius: r * 1.1))
+                Circle().strokeBorder(
+                    LinearGradient(colors: [.white.opacity(0.6), .white.opacity(0.08)], startPoint: .top, endPoint: .center), lineWidth: 1.5)
                 Circle()
-                    .fill(Color(hue: hue / 360, saturation: sat / 100 * 0.95, brightness: 1))
+                    .fill(glow.color)
                     .overlay(Circle().strokeBorder(.white, lineWidth: 3))
                     .frame(width: 30, height: 30)
-                    .shadow(color: .black.opacity(0.45), radius: 5, y: 2)
+                    .shadow(color: .black.opacity(0.4), radius: 4, y: 2)
                     .position(x: r + cos(a) * k, y: r + sin(a) * k)
             }
             .frame(width: d, height: d)
-            .opacity(dim ? 0.4 : 1)
+            .background(Circle().fill(.black.opacity(0.6)).shadow(color: .black.opacity(0.45), radius: 9, y: 6))
+            .opacity(glow.on ? 1 : 0.45)
             .contentShape(Circle())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { send($0.location, r, false) }
@@ -58,63 +62,57 @@ struct ColorWheel: View {
     }
 }
 
-/// A thick slider that fills from the right, like the rest of a Hebrew interface
-struct LightSlider: View {
+/// An upright slider like the ones in Control Center: it moves with the finger from wherever it is,
+/// so touching it never makes the light leap.
+struct TallSlider: View {
     let value: Double // 0...1
+    let color: Color
+    let on: Bool
+    /// Cool to warm scale with a handle, instead of a filling
+    var scale: [Color]?
     let icon: String
-    let text: String
-    let colors: [Color]
-    /// true: the colours are a scale and the whole track shows them
-    var scale = false
-    let dim: Bool
     let label: String
+    let spoken: String
     let onChange: (Double, Bool) -> Void
+    @State private var start: Double?
 
     var body: some View {
         GeometryReader { geo in
-            let w = geo.size.width, h = geo.size.height
-            let x = h / 2 + (1 - value) * (w - h)
-            ZStack(alignment: .trailing) {
-                Capsule().fill(.white.opacity(0.09))
-                if scale {
-                    Capsule().fill(LinearGradient(colors: colors, startPoint: .trailing, endPoint: .leading)).opacity(0.85)
+            let h = geo.size.height
+            ZStack(alignment: .bottom) {
+                if let scale {
+                    LinearGradient(colors: scale, startPoint: .top, endPoint: .bottom)
+                    Capsule().fill(.white)
+                        .frame(height: 8).padding(.horizontal, 9)
+                        .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
+                        .padding(.bottom, 14 + value * (h - 36))
                 } else {
-                    Capsule().fill(LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing))
-                        .frame(width: w - x + h / 2)
+                    Color.white.opacity(0.1)
+                    color.frame(height: on ? max(8, value * h) : 0)
+                    Image(systemName: icon).font(.system(size: 20, weight: .medium))
+                        .shadow(color: .black.opacity(0.35), radius: 2)
+                        .padding(.bottom, 13)
                 }
-                HStack {
-                    Text(text).monospacedDigit()
-                    Spacer()
-                    Image(systemName: icon)
-                }
-                .font(.system(size: 14, weight: .semibold, design: .rounded))
-                .foregroundStyle(scale ? Color.black.opacity(0.6) : .white)
-                .shadow(color: scale ? .clear : .black.opacity(0.5), radius: 2)
-                .padding(.horizontal, 16)
-                .allowsHitTesting(false)
-                Circle().fill(.white)
-                    .frame(width: h - 10, height: h - 10)
-                    .shadow(color: .black.opacity(0.35), radius: 4, y: 1)
-                    .position(x: x, y: h / 2)
             }
-            .opacity(dim ? 0.45 : 1)
-            .contentShape(Capsule())
-            .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { onChange(at($0.location.x, w, h), false) }
-                .onEnded { onChange(at($0.location.x, w, h), true) })
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .opacity(on ? 1 : 0.55)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 2)
+                .onChanged { onChange(moved($0, h), false) }
+                .onEnded { onChange(moved($0, h), true); start = nil })
         }
-        .frame(height: 42)
-        .environment(\.layoutDirection, .leftToRight)
         .accessibilityElement()
         .accessibilityLabel(label)
-        .accessibilityValue(text)
+        .accessibilityValue(spoken)
         .accessibilityAdjustableAction { d in
             onChange(min(1, max(0, value + (d == .increment ? 0.1 : -0.1))), true)
         }
     }
 
-    private func at(_ x: CGFloat, _ w: CGFloat, _ h: CGFloat) -> Double {
-        min(1, max(0, 1 - (x - h / 2) / (w - h)))
+    private func moved(_ g: DragGesture.Value, _ h: CGFloat) -> Double {
+        let s = start ?? value
+        if start == nil { start = s }
+        return min(1, max(0, s - g.translation.height / h))
     }
 }
 
@@ -122,23 +120,43 @@ struct RoundKey: View {
     let icon: String
     let title: String
     let on: Bool
-    var tint: Color = .white
-    var lightText = false
+    let tint: Color
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: icon).font(.system(size: 16, weight: .semibold))
-                Text(title).font(.system(size: 15, weight: .semibold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.8)
+            VStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 20, weight: .medium))
+                    .frame(width: 54, height: 54)
+                    .background(Circle().fill(tint.opacity(on ? 0.24 : 0)))
+                    .modifier(Glass(radius: 27))
+                    .overlay(Circle().strokeBorder(tint.opacity(on ? 0.9 : 0), lineWidth: 1.5))
+                Text(title).font(.system(size: 12, design: .rounded)).foregroundStyle(.white.opacity(0.75))
+                    .lineLimit(1).fixedSize().contentTransition(.opacity)
             }
-            .foregroundStyle(on && !lightText ? Color.black.opacity(0.85) : .white.opacity(on ? 1 : 0.85))
-            .frame(maxWidth: .infinity).frame(height: 46)
-            .background(Capsule().fill(on ? AnyShapeStyle(tint) : AnyShapeStyle(Color.white.opacity(0.1))))
-            .contentShape(Capsule())
+            .frame(width: 58)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+struct Swatch: View {
+    let color: Color
+    let name: String
+    let chosen: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Circle().fill(color).frame(width: 31, height: 31)
+                .overlay(Circle().strokeBorder(.white, lineWidth: 2).padding(-4).opacity(chosen ? 1 : 0))
+                .frame(maxWidth: .infinity).frame(height: 40)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
 
@@ -154,16 +172,17 @@ struct MoodTile: View {
             VStack(spacing: 5) {
                 MoodArt(mood: mood)
                     .frame(width: 50, height: 50)
-                    .background(Pool(color: glow, w: 96, h: 96).opacity(selected ? 0.9 : 0.35))
+                    .background(glow.frame(width: 90, height: 90).mask(Pool(w: 90, h: 90)).opacity(selected ? 0.75 : 0.28))
                 Text(mood.name)
-                    .font(.system(size: 13, weight: selected ? .bold : .medium, design: .rounded))
-                    .foregroundStyle(.white.opacity(selected ? 1 : 0.75))
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular, design: .rounded))
+                    .foregroundStyle(.white.opacity(selected ? 1 : 0.7))
                     .lineLimit(1)
             }
-            .frame(width: 76, height: 90)
-            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.white.opacity(selected ? 0.13 : 0.05)))
+            .frame(width: 74, height: 86)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(glow.opacity(selected ? 0.14 : 0)))
             .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(selected ? glow.opacity(0.9) : .white.opacity(0.08), lineWidth: selected ? 1.5 : 1))
+                .strokeBorder(glow.opacity(selected ? 0.85 : 0), lineWidth: 1.5)
+                .shadow(color: glow.opacity(selected ? 0.6 : 0), radius: 7))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

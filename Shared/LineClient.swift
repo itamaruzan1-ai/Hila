@@ -19,8 +19,10 @@ final class WireLog {
     static let shared = WireLog()
     private let lock = NSLock()
     private var lines: [String] = []
+    private(set) var sent = 0
     func add(_ s: String) {
         lock.lock(); defer { lock.unlock() }
+        if s.hasPrefix("→") { sent += 1 }
         lines.append(s.trimmingCharacters(in: .whitespacesAndNewlines))
         if lines.count > 60 { lines.removeFirst(lines.count - 60) }
     }

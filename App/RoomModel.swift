@@ -1,21 +1,13 @@
 import SwiftUI
 
-enum Part: String, CaseIterable { case top, main, tv
-    var title: String {
-        switch self {
-        case .top: return "צבע עליון"
-        case .main: return "אור ראשי"
-        case .tv: return "טלוויזיה"
-        }
-    }
-}
-
 enum Link { case searching, ok, missing }
 
 @MainActor
 final class RoomModel: ObservableObject {
     @Published private(set) var state: RoomState
-    @Published var part: Part = .top
+    @Published private(set) var part: Part = .top
+    /// Which of the lamp's two lights the controls last showed
+    private var ceilingPart: Part = .top
     @Published private(set) var linked: Bool
     @Published private(set) var moodID: String?
     @Published private(set) var moods: [Mood]
@@ -145,6 +137,16 @@ final class RoomModel: ObservableObject {
 
     // MARK: - Editing
 
+    func select(_ p: Part) {
+        part = p
+        if p != .tv { ceilingPart = p }
+    }
+
+    func selectLamp() { select(ceilingPart) }
+
+    /// The colour the controls are about
+    var accent: Color { part == .main ? state.main.color : glow(part).color }
+
     func glow(_ p: Part) -> Glow { p == .tv ? state.tv : state.top }
 
     func isOn(_ p: Part) -> Bool {
@@ -179,7 +181,7 @@ final class RoomModel: ObservableObject {
 
     func toggle(_ p: Part) {
         touch(final: true)
-        withAnimation(.easeInOut(duration: 0.4)) {
+        withAnimation(.easeInOut(duration: isOn(p) ? 0.8 : 0.6)) {
             switch p {
             case .main: state.main.on.toggle()
             case .top, .tv:
@@ -247,6 +249,7 @@ final class RoomModel: ObservableObject {
                         sentTop = t; sentMain = m
                     }
                     lampLink = .ok
+                    if !live { let l = lamp; Task { await l.settle(main: m, top: state.flow ? nil : t) } }
                 } catch {
                     sentTop = nil; sentMain = nil
                     lampLink = .missing
@@ -296,7 +299,7 @@ final class RoomModel: ObservableObject {
         lastEdit = Date()
         dragging = false
         lampDirty = false; tvDirty = false
-        withAnimation(.easeInOut(duration: 0.7)) { state = s; moodID = mood }
+        withAnimation(.easeInOut(duration: 0.6)) { state = s; moodID = mood }
         let before = moodTask
         moodCount += 1
         let mine = moodCount
