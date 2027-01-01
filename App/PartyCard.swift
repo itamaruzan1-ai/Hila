@@ -26,7 +26,7 @@ struct PartyCard: View {
 
             HStack(spacing: 0) {
                 ball.frame(maxWidth: .infinity)
-                TallSlider(value: bright / 100, color: .white.opacity(0.85), on: true, icon: "sun.max.fill",
+                TallSlider(value: bright / 100, color: .white.opacity(0.85), on: true, pale: true,
                            label: "בהירות כל החדר", spoken: "\(Int(bright.rounded()))%") { v, end in
                     model.partyBright(max(1, v * 100), final: end)
                 }

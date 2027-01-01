@@ -62,45 +62,62 @@ struct ColorWheel: View {
     }
 }
 
-/// An upright slider like the ones in Control Center: it moves with the finger from wherever it is,
-/// so touching it never makes the light leap.
+/// An upright slider that behaves like the ones in Control Center: it moves with the finger from
+/// wherever it is, its sun grows with the light, and pulling past an end stretches it like rubber.
 struct TallSlider: View {
     let value: Double // 0...1
     let color: Color
     let on: Bool
     /// Cool to warm scale with a handle, instead of a filling
     var scale: [Color]?
-    let icon: String
+    /// The filling is pale, so the sun on top of it has to be dark
+    var pale = false
     let label: String
     let spoken: String
     let onChange: (Double, Bool) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var calm
     @State private var start: Double?
+    /// How far past the end the slider is stretched, -1 (down) to 1 (up)
+    @State private var pull = 0.0
+    @State private var bumps = 0
 
     var body: some View {
         GeometryReader { geo in
-            let h = geo.size.height
+            let w = geo.size.width, h = geo.size.height
+            let filled = on ? max(6, value * h) : 0
             ZStack(alignment: .bottom) {
                 if let scale {
                     LinearGradient(colors: scale, startPoint: .top, endPoint: .bottom)
                     Capsule().fill(.white)
-                        .frame(height: 8).padding(.horizontal, 9)
+                        .frame(height: 8).padding(.horizontal, w * 0.16)
                         .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
-                        .padding(.bottom, 14 + value * (h - 36))
+                        .padding(.bottom, 16 + value * (h - 40))
                 } else {
                     Color.white.opacity(0.1)
-                    color.frame(height: on ? max(8, value * h) : 0)
-                    Image(systemName: icon).font(.system(size: 20, weight: .medium))
-                        .shadow(color: .black.opacity(0.35), radius: 2)
-                        .padding(.bottom, 13)
+                    color.frame(height: filled)
+                    sun(.white)
+                    // The part of the sun that the filling has reached
+                    if pale {
+                        sun(.black.opacity(0.55))
+                            .mask(alignment: .bottom) { Rectangle().frame(height: filled) }
+                    }
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .frame(width: w, height: h)
+            .clipShape(RoundedRectangle(cornerRadius: min(w / 2, 33), style: .continuous))
             .opacity(on ? 1 : 0.55)
+            // Measured from Apple's own: a little taller and narrower, and the whole bar follows the pull
+            .scaleEffect(x: 1 - 0.05 * abs(pull), y: 1 + 0.055 * abs(pull), anchor: pull >= 0 ? .bottom : .top)
+            .offset(y: -4 * pull)
+            .scaleEffect(start != nil && !calm ? 1.025 : 1)
+            .animation(.spring(response: 0.3, dampingFraction: 0.7), value: start != nil)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 2)
-                .onChanged { onChange(moved($0, h), false) }
-                .onEnded { onChange(moved($0, h), true); start = nil })
+                .onChanged { drag($0, h, end: false) }
+                .onEnded { drag($0, h, end: true) })
         }
+        .sensoryFeedback(.impact(flexibility: .soft), trigger: bumps)
         .accessibilityElement()
         .accessibilityLabel(label)
         .accessibilityValue(spoken)
@@ -109,10 +126,60 @@ struct TallSlider: View {
         }
     }
 
-    private func moved(_ g: DragGesture.Value, _ h: CGFloat) -> Double {
-        let s = start ?? value
-        if start == nil { start = s }
-        return min(1, max(0, s - g.translation.height / h))
+    private func sun(_ c: Color) -> some View {
+        ZStack(alignment: .bottom) {
+            Color.clear
+            Sun(level: on ? value + (calm ? 0 : 0.25 * max(0, pull)) : 0, color: c)
+                .frame(width: 32, height: 32)
+                .padding(.bottom, 13)
+        }
+    }
+
+    private func drag(_ g: DragGesture.Value, _ h: CGFloat, end: Bool) {
+        let from = start ?? value
+        if start == nil { start = from }
+        let raw = from - g.translation.height / h
+        let v = min(1, max(0, raw))
+        let over = (raw - v) * h
+        // Rubber: gives easily at first, then less and less
+        let p = calm ? 0 : over / (abs(over) + 70)
+        if pull == 0 && p != 0 { bumps += 1 }
+        withAnimation(.interactiveSpring(response: 0.16, dampingFraction: 0.86)) {
+            if !end { pull = p }
+            onChange(v, end)
+        }
+        if end {
+            start = nil
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.5)) { pull = 0 }
+        }
+    }
+}
+
+/// The brightness sun: eight dots that grow into rays as the light gets stronger
+struct Sun: View, Animatable {
+    var level: Double
+    let color: Color
+    var animatableData: Double {
+        get { level }
+        set { level = newValue }
+    }
+
+    var body: some View {
+        Canvas { g, size in
+            let k = size.width / 32, l = max(0, level)
+            let c = CGPoint(x: size.width / 2, y: size.height / 2)
+            let r = (4.9 + 1.5 * min(1, l)) * k
+            g.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)), with: .color(color))
+            let near = r + 3.2 * k, far = near + 4.2 * l * k
+            var rays = Path()
+            for i in 0..<8 {
+                let a = Double(i) * .pi / 4
+                rays.move(to: CGPoint(x: c.x + cos(a) * near, y: c.y + sin(a) * near))
+                rays.addLine(to: CGPoint(x: c.x + cos(a) * (far + 0.01), y: c.y + sin(a) * (far + 0.01)))
+            }
+            g.opacity = 0.75
+            g.stroke(rays, with: .color(color), style: StrokeStyle(lineWidth: 2.2 * k, lineCap: .round))
+        }
     }
 }
 

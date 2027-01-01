@@ -210,7 +210,7 @@ struct RoomView: View {
         let m = model.state.main
         return TallSlider(value: (m.kelvin - 2700) / 3800, color: m.color, on: m.on,
                           scale: [MainLight.tint(6500), MainLight.tint(4600), MainLight.tint(2700)],
-                          icon: "thermometer.medium", label: "גוון האור", spoken: "\(Int((m.kelvin / 100).rounded()) * 100) קלווין") { v, end in
+                          label: "גוון האור", spoken: "\(Int((m.kelvin / 100).rounded()) * 100) קלווין") { v, end in
             model.editMain(final: end) { $0.kelvin = 2700 + v * 3800 }
         }
     }
@@ -218,7 +218,7 @@ struct RoomView: View {
     private var brightness: some View {
         let p = model.part
         let b = p == .main ? model.state.main.bright : model.glow(p).bright
-        return TallSlider(value: b / 100, color: model.accent, on: model.isOn(p), icon: "sun.max.fill",
+        return TallSlider(value: b / 100, color: model.accent, on: model.isOn(p), pale: p == .main || model.glow(p).isPale,
                           label: "בהירות", spoken: model.isOn(p) ? "\(Int(b.rounded()))%" : "כבוי") { v, end in
             let n = max(1, v * 100)
             if p == .main { model.editMain(final: end) { $0.bright = n } } else { model.edit(p, final: end) { $0.bright = n } }

@@ -13,6 +13,14 @@ struct Glow: Codable, Equatable, Hashable {
 
     mutating func paint(hue h: Double, sat s: Double) { hue = h; sat = s; white = nil }
 
+    /// Too light for white drawings on top of it
+    var isPale: Bool {
+        if white != nil { return true }
+        let c = rgb
+        let r = Double(c >> 16 & 255), g = Double(c >> 8 & 255), b = Double(c & 255)
+        return 0.299 * r + 0.587 * g + 0.114 * b > 165
+    }
+
     /// The pure colour at full value, as 0xRRGGBB
     var rgb: Int {
         func ch(_ n: Double) -> Int {
