@@ -2,9 +2,11 @@ import SwiftUI
 
 @main struct Draw {
     @MainActor static func main() {
+        _ = NSApplication.shared
         let out = CommandLine.arguments[1]
         func shot(_ name: String, _ size: CGSize, _ v: some View) {
             let r = ImageRenderer(content: v.frame(width: size.width, height: size.height).background(Color.ink).environment(\.colorScheme, .dark))
+            print("drawing", name); fflush(stdout)
             r.scale = 2
             guard let i = r.cgImage else { print("no image", name); return }
             try? NSBitmapImageRep(cgImage: i).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(out)/\(name).png"))

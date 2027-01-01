@@ -13,7 +13,7 @@ func check(_ ok: Bool, _ what: String) {
         for m in Mood.builtIn {
             try await y.apply(m.state, wasFlowing: true)
             s = try await y.read(into: m.state)
-            check(s == m.state || !m.state.top.on, "mood \(m.id) reads back from the lamp")
+            check(s.main.on == m.state.main.on && (!s.main.on || s.main == m.state.main) && s.top == m.state.top && s.flow == m.state.flow, "mood \(m.id) reads back from the lamp")
             try await c.apply(m.state.tv, flow: m.state.flow)
             let (g, f) = try await c.read(into: m.state.tv)
             check(g.on == m.state.tv.on && f == m.state.flow && (!g.on || g == m.state.tv), "mood \(m.id) reads back from the TV")
