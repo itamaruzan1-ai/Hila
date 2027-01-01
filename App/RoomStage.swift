@@ -77,7 +77,7 @@ struct RoomStage: View {
         let on = Art.image("lamp-on").resizable().frame(width: w, height: h)
         return ZStack {
             // In a dark room the white body only shows what shines on it
-            off.brightness(-0.30)
+            off.brightness(-0.42)
             on.colorMultiply(state.main.color).opacity(state.main.strength)
             LinearGradient(colors: [top.color, top.color.opacity(0.15), .clear], startPoint: .top, endPoint: .center)
                 .opacity(top.strength * 0.85)

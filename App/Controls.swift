@@ -123,6 +123,7 @@ struct RoundKey: View {
     let title: String
     let on: Bool
     var tint: Color = .white
+    var lightText = false
     let action: () -> Void
 
     var body: some View {
@@ -131,7 +132,7 @@ struct RoundKey: View {
                 Image(systemName: icon).font(.system(size: 16, weight: .semibold))
                 Text(title).font(.system(size: 15, weight: .semibold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.8)
             }
-            .foregroundStyle(on ? Color.black.opacity(0.85) : .white.opacity(0.85))
+            .foregroundStyle(on && !lightText ? Color.black.opacity(0.85) : .white.opacity(on ? 1 : 0.85))
             .frame(maxWidth: .infinity).frame(height: 46)
             .background(Capsule().fill(on ? AnyShapeStyle(tint) : AnyShapeStyle(Color.white.opacity(0.1))))
             .contentShape(Capsule())

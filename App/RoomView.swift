@@ -142,7 +142,7 @@ struct RoomView: View {
                 }
                 .frame(width: 172, height: 172)
                 VStack(spacing: 10) {
-                    power(p, tint: g.color)
+                    power(p, tint: g.color, lightText: g.needsLightText)
                     RoundKey(icon: "link", title: model.linked ? "מחוברים" : "חיבור", on: model.linked) { model.setLinked(!model.linked) }
                         .accessibilityHint("אותו צבע בתקרה ובטלוויזיה")
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 8) {
@@ -197,7 +197,7 @@ struct RoomView: View {
         .frame(height: 228)
     }
 
-    private func power(_ p: Part, tint: Color) -> some View {
-        RoundKey(icon: "power", title: model.isOn(p) ? "דולק" : "כבוי", on: model.isOn(p), tint: tint) { model.toggle(p) }
+    private func power(_ p: Part, tint: Color, lightText: Bool = false) -> some View {
+        RoundKey(icon: "power", title: model.isOn(p) ? "דולק" : "כבוי", on: model.isOn(p), tint: tint, lightText: lightText) { model.toggle(p) }
     }
 }
