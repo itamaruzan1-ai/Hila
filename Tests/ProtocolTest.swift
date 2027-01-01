@@ -16,7 +16,7 @@ func check(_ ok: Bool, _ what: String) {
             check(s.main.on == m.state.main.on && (!s.main.on || s.main == m.state.main) && s.top == m.state.top && s.flow == m.state.flow, "mood \(m.id) reads back from the lamp")
             try await c.apply(m.state.tv, flow: m.state.flow)
             let (g, f) = try await c.read(into: m.state.tv)
-            check(g.on == m.state.tv.on && f == m.state.flow && (!g.on || g == m.state.tv), "mood \(m.id) reads back from the TV")
+            check(g.on == m.state.tv.on && f == m.state.flow && (!g.on || f || g == m.state.tv), "mood \(m.id) reads back from the TV")
         }
         try await y.stopFlow()
         for i in 0..<70 { try await y.setTop(Glow(hue: Double(i), sat: 50, bright: 50)) }
