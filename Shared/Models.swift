@@ -1,0 +1,104 @@
+import Foundation
+
+/// A colour as the lamps understand it. hue 0-360, sat 0-100, bright 1-100.
+struct Glow: Codable, Equatable, Hashable {
+    var on = true
+    var hue: Double = 250
+    var sat: Double = 85
+    var bright: Double = 80
+}
+
+struct MainLight: Codable, Equatable, Hashable {
+    var on = true
+    var kelvin: Double = 4000
+    var bright: Double = 100
+}
+
+struct RoomState: Codable, Equatable, Hashable {
+    var main = MainLight()
+    var top = Glow()
+    var tv = Glow(hue: 210, sat: 85, bright: 80)
+    /// Colours drift slowly around the wheel (party)
+    var flow = false
+}
+
+struct Mood: Codable, Identifiable, Equatable, Hashable {
+    var id: String
+    var name: String
+    /// Name of a 3D object from the art set; nil for the user's own moods
+    var art: String?
+    var state: RoomState
+
+    static let builtIn: [Mood] = [
+        Mood(id: "movie", name: "סרט", art: "movie", state: RoomState(
+            main: MainLight(on: false, kelvin: 2700, bright: 20),
+            top: Glow(hue: 232, sat: 92, bright: 25), tv: Glow(hue: 226, sat: 85, bright: 40))),
+        Mood(id: "night", name: "לילה", art: "night", state: RoomState(
+            main: MainLight(on: false, kelvin: 2700, bright: 10),
+            top: Glow(hue: 262, sat: 80, bright: 8), tv: Glow(on: false, hue: 262, sat: 80, bright: 10))),
+        Mood(id: "sunset", name: "שקיעה", art: "sunset", state: RoomState(
+            main: MainLight(on: true, kelvin: 2700, bright: 25),
+            top: Glow(hue: 18, sat: 92, bright: 85), tv: Glow(hue: 335, sat: 80, bright: 75))),
+        Mood(id: "focus", name: "ריכוז", art: "focus", state: RoomState(
+            main: MainLight(on: true, kelvin: 5000, bright: 100),
+            top: Glow(hue: 200, sat: 45, bright: 70), tv: Glow(hue: 200, sat: 45, bright: 50))),
+        Mood(id: "party", name: "מסיבה", art: "party", state: RoomState(
+            main: MainLight(on: false, kelvin: 4000, bright: 50),
+            top: Glow(hue: 300, sat: 100, bright: 100), tv: Glow(hue: 190, sat: 100, bright: 100), flow: true)),
+        Mood(id: "calm", name: "רגוע", art: "calm", state: RoomState(
+            main: MainLight(on: true, kelvin: 2700, bright: 10),
+            top: Glow(hue: 30, sat: 88, bright: 35), tv: Glow(hue: 24, sat: 88, bright: 30))),
+    ]
+}
+
+/// Everything persistent lives in the App Group so the app, Siri and the widgets share it.
+final class RoomStore {
+    static let shared = RoomStore()
+    private let d = UserDefaults(suiteName: AppGroup.name) ?? .standard
+
+    private func get<T: Decodable>(_ k: String) -> T? {
+        d.data(forKey: k).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+    }
+    private func put<T: Encodable>(_ v: T, _ k: String) {
+        d.set(try? JSONEncoder().encode(v), forKey: k)
+    }
+
+    var state: RoomState {
+        get { get("state") ?? RoomState() }
+        set { put(newValue, "state") }
+    }
+    var lampHost: String {
+        get { d.string(forKey: "lampHost") ?? "10.0.0.18" }
+        set { d.set(newValue, forKey: "lampHost") }
+    }
+    /// Empty until the LED is found on the network
+    var tvHost: String {
+        get { d.string(forKey: "tvHost") ?? "" }
+        set { d.set(newValue, forKey: "tvHost") }
+    }
+    var linked: Bool {
+        get { d.bool(forKey: "linked") }
+        set { d.set(newValue, forKey: "linked") }
+    }
+    var currentMood: String? {
+        get { d.string(forKey: "mood") }
+        set { d.set(newValue, forKey: "mood") }
+    }
+    var customMoods: [Mood] {
+        get { get("custom") ?? [] }
+        set { put(newValue, "custom") }
+    }
+    /// Built-in moods the user re-tuned
+    var overrides: [String: RoomState] {
+        get { get("overrides") ?? [:] }
+        set { put(newValue, "overrides") }
+    }
+    var moods: [Mood] {
+        let o = overrides
+        return Mood.builtIn.map { m in
+            var m = m
+            if let s = o[m.id] { m.state = s }
+            return m
+        } + customMoods
+    }
+}

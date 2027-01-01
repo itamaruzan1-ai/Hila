@@ -1,0 +1,378 @@
+import SwiftUI
+
+enum Part: String, CaseIterable { case top, main, tv
+    var title: String {
+        switch self {
+        case .top: return "צבע עליון"
+        case .main: return "אור ראשי"
+        case .tv: return "טלוויזיה"
+        }
+    }
+}
+
+enum Link { case searching, ok, missing }
+
+@MainActor
+final class RoomModel: ObservableObject {
+    @Published private(set) var state: RoomState
+    @Published var part: Part = .top
+    @Published private(set) var linked: Bool
+    @Published private(set) var moodID: String?
+    @Published private(set) var moods: [Mood]
+    @Published private(set) var lampLink: Link = .searching
+    @Published private(set) var tvLink: Link = .searching
+    @Published private(set) var found: [FoundDevice] = []
+    @Published private(set) var scanning = false
+
+    private let store = RoomStore.shared
+    private let lamp = RoomControl.lamp
+    private let strip = RoomControl.tv
+    private var lastEdit = Date.distantPast
+    private var loop: Task<Void, Never>?
+    private var moodTask: Task<Void, Never>?
+    private var endLive: Task<Void, Never>?
+    private var refreshSoon: Task<Void, Never>?
+
+    // While a finger moves only the newest value matters, so each light has one sender
+    // that always takes the latest state and skips everything in between.
+    private var lampSender: Task<Void, Never>?
+    private var tvSender: Task<Void, Never>?
+    private var lampDirty = false
+    private var tvDirty = false
+    private var sentTop: Glow?
+    private var sentMain: MainLight?
+    private var dragging = false
+    private var moodCount = 0
+
+    init(preview: RoomState? = nil) {
+        state = preview ?? store.state
+        linked = store.linked
+        moodID = store.currentMood
+        moods = store.moods
+        if preview != nil { lampLink = .ok; tvLink = .ok }
+    }
+
+    // MARK: - Connection
+
+    func activate() {
+        state = store.state
+        moodID = store.currentMood
+        loop?.cancel()
+        loop = Task {
+            await lamp.onRemoteChange { [weak self] in Task { @MainActor in self?.remoteChanged() } }
+            await strip.onRemoteChange { [weak self] in Task { @MainActor in self?.remoteChanged() } }
+            var round = 0
+            while !Task.isCancelled {
+                await refresh()
+                if Task.isCancelled { return }
+                let need = missing
+                if !need.isEmpty && round % 4 == 0 { await search(need) }
+                round += 1
+                let wait: UInt64 = missing.isEmpty ? 20 : 3
+                try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
+            }
+        }
+    }
+
+    func deactivate() {
+        loop?.cancel()
+        refreshSoon?.cancel()
+        Task { await lamp.drop(); await strip.drop() }
+    }
+
+    private var missing: Set<FoundDevice.Kind> {
+        var s = Set<FoundDevice.Kind>()
+        if lampLink != .ok { s.insert(.lamp) }
+        if tvLink != .ok { s.insert(.strip) }
+        return s
+    }
+
+    private func remoteChanged() {
+        guard busyFree else { return }
+        refreshSoon?.cancel()
+        refreshSoon = Task {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            if !Task.isCancelled { await refresh() }
+        }
+    }
+
+    private var busyFree: Bool { !dragging && Date().timeIntervalSince(lastEdit) > 2.5 }
+
+    /// Reads what the lights really show, unless the user is in the middle of changing them
+    func refresh() async {
+        await RoomControl.syncHosts()
+        let before = state
+        let started = Date()
+        async let a: RoomState? = try? lamp.read(into: before)
+        async let b: (Glow, flowing: Bool)? = try? strip.read(into: before.tv)
+        let (l, t) = await (a, b)
+        if Task.isCancelled { return }
+        lampLink = l != nil ? .ok : .missing
+        tvLink = t != nil ? .ok : .missing
+        guard busyFree, lastEdit < started else { return }
+        var s = state
+        if let l { s.main = l.main; s.top = l.top; s.flow = l.flow }
+        if let t, !(t.flowing && s.flow) { s.tv = t.0 }
+        if l != nil { sentTop = s.top; sentMain = s.main } else { sentTop = nil; sentMain = nil }
+        guard s != state else { return }
+        withAnimation(.easeInOut(duration: 0.5)) { state = s }
+        store.state = s
+    }
+
+    func search(_ kinds: Set<FoundDevice.Kind> = [.lamp, .strip]) async {
+        guard !scanning else { return }
+        scanning = true
+        if lampLink == .missing { lampLink = .searching }
+        if tvLink == .missing { tvLink = .searching }
+        let r = await Scanner.find(kinds)
+        scanning = false
+        found = found.filter { !kinds.contains($0.kind) } + r
+        if lampLink != .ok, let f = r.first(where: { $0.kind == .lamp }) { store.lampHost = f.host }
+        if tvLink != .ok, let f = r.first(where: { $0.kind == .strip }) { store.tvHost = f.host }
+        await refresh()
+    }
+
+    func use(_ d: FoundDevice) {
+        if d.kind == .lamp { store.lampHost = d.host } else { store.tvHost = d.host }
+        Task { await refresh() }
+    }
+
+    func setHosts(lamp l: String, tv t: String) {
+        store.lampHost = l.trimmingCharacters(in: .whitespaces)
+        store.tvHost = t.trimmingCharacters(in: .whitespaces)
+        Task { await refresh() }
+    }
+
+    // MARK: - Editing
+
+    func glow(_ p: Part) -> Glow { p == .tv ? state.tv : state.top }
+
+    func isOn(_ p: Part) -> Bool {
+        switch p {
+        case .top: return state.top.on
+        case .main: return state.main.on
+        case .tv: return state.tv.on
+        }
+    }
+
+    /// Changes hue/saturation/brightness. `final` is false while the finger is still down.
+    func edit(_ p: Part, final: Bool, _ change: (inout Glow) -> Void) {
+        touch(final: final)
+        func set(_ k: WritableKeyPath<RoomState, Glow>) {
+            change(&state[keyPath: k])
+            state[keyPath: k].on = true
+        }
+        let both = linked
+        if state.flow { leaveFlow(keep: both ? nil : p) }
+        if p == .top || both { set(\.top); markLamp() }
+        if p == .tv || both { set(\.tv); markTV() }
+        if final { store.state = state }
+    }
+
+    func editMain(final: Bool, _ change: (inout MainLight) -> Void) {
+        touch(final: final)
+        change(&state.main)
+        state.main.on = true
+        markLamp()
+        if final { store.state = state }
+    }
+
+    func toggle(_ p: Part) {
+        touch(final: true)
+        withAnimation(.easeInOut(duration: 0.4)) {
+            switch p {
+            case .main: state.main.on.toggle()
+            case .top, .tv:
+                let on = !isOn(p)
+                if p == .top || linked { state.top.on = on }
+                if p == .tv || linked { state.tv.on = on }
+                if !on && state.flow { state.flow = state.top.on || state.tv.on }
+            }
+        }
+        store.state = state
+        markLamp()
+        if p != .main { markTV() }
+    }
+
+    func setLinked(_ on: Bool) {
+        linked = on
+        store.linked = on
+        // Joining copies the light being edited to the other one
+        if on && part != .main { let g = glow(part); edit(part, final: true) { $0 = g } }
+    }
+
+    private func touch(final: Bool) {
+        lastEdit = Date()
+        moodID = nil
+        store.currentMood = nil
+        dragging = !final
+        endLive?.cancel()
+        if final {
+            endLive = Task {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                if !Task.isCancelled { await lamp.stopLive() }
+            }
+        }
+    }
+
+    private func leaveFlow(keep p: Part?) {
+        state.flow = false
+        sentTop = nil
+        if p == .tv { markLamp() }
+        if p == .top { markTV() }
+        Task { try? await lamp.stopFlow() }
+    }
+
+    private func markLamp() {
+        lampDirty = true
+        guard lampSender == nil else { return }
+        let gate = moodTask
+        lampSender = Task {
+            await gate?.value
+            var liveTop = false, liveMain = false
+            while lampDirty {
+                lampDirty = false
+                let live = dragging
+                if live { await lamp.startLive() }
+                let t = state.top, m = state.main
+                do {
+                    if t != sentTop || m != sentMain {
+                        if live && t.on && m.on == (sentMain?.on ?? m.on) {
+                            if t != sentTop { try await lamp.step(top: t, from: sentTop); liveTop = true }
+                            if m != sentMain && m.on { try await lamp.step(main: m, from: sentMain); liveMain = true }
+                        } else {
+                            if m != sentMain { try await lamp.setMain(m, topStays: t) }
+                            if t != sentTop { try await lamp.setTop(t) }
+                        }
+                        sentTop = t; sentMain = m
+                    }
+                    lampLink = .ok
+                } catch {
+                    sentTop = nil; sentMain = nil
+                    lampLink = .missing
+                }
+                let gap: UInt64 = await lamp.isLive ? 70 : 600
+                if dragging { try? await Task.sleep(nanoseconds: gap * 1_000_000) }
+                // The live channel has no confirmations: say the last value again, properly
+                if !dragging && (liveTop || liveMain) && !lampDirty {
+                    if liveTop { sentTop = nil }
+                    if liveMain { sentMain = nil }
+                    liveTop = false; liveMain = false
+                    lampDirty = true
+                }
+            }
+            lampSender = nil
+        }
+    }
+
+    private func markTV() {
+        tvDirty = true
+        guard tvSender == nil else { return }
+        let gate = moodTask
+        tvSender = Task {
+            await gate?.value
+            while tvDirty {
+                tvDirty = false
+                do { try await strip.apply(state.tv); tvLink = .ok } catch { tvLink = .missing }
+                if dragging { try? await Task.sleep(nanoseconds: 110_000_000) }
+            }
+            tvSender = nil
+        }
+    }
+
+    // MARK: - Moods
+
+    func apply(_ m: Mood) { setRoom(m.state, mood: m.id) }
+
+    var anyOn: Bool { state.main.on || state.top.on || state.tv.on }
+
+    func allOff() {
+        var s = state
+        s.main.on = false; s.top.on = false; s.tv.on = false; s.flow = false
+        setRoom(s, mood: nil)
+    }
+
+    private func setRoom(_ s: RoomState, mood: String?) {
+        lastEdit = Date()
+        dragging = false
+        lampDirty = false; tvDirty = false
+        withAnimation(.easeInOut(duration: 0.7)) { state = s; moodID = mood }
+        let before = moodTask
+        moodCount += 1
+        let mine = moodCount
+        let senders = (lampSender, tvSender)
+        moodTask = Task {
+            await before?.value
+            // A newer tap already replaced this one
+            guard mine == moodCount else { return }
+            await senders.0?.value
+            await senders.1?.value
+            let r = await RoomControl.apply(s, mood: mood)
+            if state != s { store.state = state; store.currentMood = moodID }
+            lampLink = r.lampError == nil ? .ok : .missing
+            tvLink = r.tvError == nil ? .ok : .missing
+            sentTop = r.lampError == nil ? s.top : nil
+            sentMain = r.lampError == nil ? s.main : nil
+            lastEdit = Date()
+        }
+    }
+
+    func saveMood(_ name: String) {
+        let m = Mood(id: UUID().uuidString, name: name, art: nil, state: state)
+        store.customMoods.append(m)
+        moods = store.moods
+        moodID = m.id
+        store.currentMood = m.id
+        moodsChanged()
+    }
+
+    func retune(_ m: Mood) {
+        if m.art == nil {
+            store.customMoods = store.customMoods.map { $0.id == m.id ? Mood(id: m.id, name: m.name, art: nil, state: state) : $0 }
+        } else {
+            store.overrides[m.id] = state
+        }
+        moods = store.moods
+        moodID = m.id
+        store.currentMood = m.id
+        moodsChanged()
+    }
+
+    func remove(_ m: Mood) {
+        store.customMoods.removeAll { $0.id == m.id }
+        store.overrides[m.id] = nil
+        moods = store.moods
+        moodsChanged()
+    }
+
+    func isRetuned(_ m: Mood) -> Bool { store.overrides[m.id] != nil }
+
+    private func moodsChanged() {
+        RoomControl.reloadWidgets()
+        #if os(iOS)
+        RoomShortcuts.updateAppShortcutParameters()
+        #endif
+    }
+
+    // MARK: - Connection test
+
+    func report() async -> String {
+        await RoomControl.syncHosts()
+        var out: [String] = []
+        out.append("הרשת של האייפון: " + LocalNetwork.addresses().filter { !$0.hasPrefix("127.") }.joined(separator: ", "))
+        do {
+            let s = try await lamp.read(into: state)
+            out.append("✓ מנורה \(store.lampHost): אור ראשי \(s.main.on ? "דולק" : "כבוי"), צבע עליון \(s.top.on ? "דולק" : "כבוי")")
+        } catch { out.append("✗ מנורה \(store.lampHost): \(error.localizedDescription)") }
+        let th = store.tvHost
+        do {
+            let i = try await strip.info()
+            let (g, _) = try await strip.read(into: state.tv)
+            out.append("✓ טלוויזיה \(th): \(g.on ? "דולק" : "כבוי"), pid \(i["pid"] ?? "-"), גרסה \(i["sv"] ?? "-")")
+        } catch { out.append("✗ טלוויזיה \(th.isEmpty ? "(אין כתובת)" : th): \(error.localizedDescription)") }
+        out.append("קבוצה משותפת: " + (FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AppGroup.name) != nil ? "תקינה" : "חסרה"))
+        out.append("")
+        out.append(WireLog.shared.text)
+        return out.joined(separator: "\n")
+    }
+}

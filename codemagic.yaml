@@ -1,0 +1,13 @@
+workflows:
+  ipa:
+    name: אווירה IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: latest
+    scripts:
+      - name: Build
+        script: ./build.sh $PROJECT_BUILD_NUMBER
+    artifacts:
+      - Avira.ipa
+      - build.log

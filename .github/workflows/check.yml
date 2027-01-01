@@ -1,0 +1,27 @@
+# Talks to imitation lamps and draws the screens, without a simulator
+name: Check
+on:
+  workflow_dispatch:
+  push:
+    branches: ["check/**"]
+jobs:
+  check:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+      - name: Protocol test
+        run: |
+          swiftc -swift-version 5 -parse-as-library -o /tmp/ptest Shared/{AppGroup,Models,LineClient,Yeelight,CozyLife,Scanner}.swift Tests/ProtocolTest.swift
+          python3 Tests/fake_lamps.py > /tmp/lamps.log &
+          sleep 1
+          /tmp/ptest || { cat /tmp/lamps.log; exit 1; }
+      - name: Draw screens
+        if: always()
+        run: |
+          swiftc -swift-version 5 -parse-as-library -o /tmp/draw Shared/*.swift App/{RoomModel,RoomStage,Controls,RoomView,SettingsView}.swift Preview/Draw.swift
+          mkdir shots && ART_DIR=Shared/Art.xcassets /tmp/draw shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: shots }
