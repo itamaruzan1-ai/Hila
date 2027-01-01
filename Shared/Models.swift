@@ -16,10 +16,13 @@ struct Glow: Codable, Equatable, Hashable {
     /// The pure colour at full value, as 0xRRGGBB
     var rgb: Int {
         func ch(_ n: Double) -> Int {
-            let k = (n + hue / 60).truncatingRemainder(dividingBy: 6)
-            return Int(((1 - sat / 100 * max(0, min(k, 4 - k, 1))) * 255).rounded())
+            let k: Double = (n + hue / 60).truncatingRemainder(dividingBy: 6)
+            let dip: Double = max(0, min(k, min(4 - k, 1)))
+            let v: Double = (1 - sat / 100 * dip) * 255
+            return Int(v.rounded())
         }
-        return ch(5) << 16 | ch(3) << 8 | ch(1)
+        let r = ch(5), g = ch(3), b = ch(1)
+        return (r << 16) | (g << 8) | b
     }
 }
 
