@@ -32,11 +32,11 @@ func check(_ ok: Bool, _ what: String) {
             try await c.apply(g)
             check(try await c.read(into: g).0 == g, "strip reads back \(g.white == nil ? "colour" : "white")")
         }
-        async let old: Void = y.settle(main: nil, top: pink)
+        async let older: Void = y.settle(main: nil, top: pink)
         try await Task.sleep(nanoseconds: 100_000_000)
         try await y.setTop(warm)
         await y.settle(main: nil, top: warm)
-        await old
+        await older
         check(try await y.read(into: s).top.white == 2700, "an older settle does not undo a newer colour")
         for i in 0..<200 { try await y.setTop(Glow(hue: Double(i), sat: 50, bright: 50)) }
         check(true, "200 commands pass the quota")
