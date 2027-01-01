@@ -15,7 +15,7 @@ func check(_ ok: Bool, _ what: String) {
             if !m.state.flow { await y.settle(main: m.state.main, top: m.state.top) }
             s = try await y.read(into: m.state)
             check(s.main.on == m.state.main.on && (!s.main.on || s.main == m.state.main) && s.top == m.state.top && s.flow == m.state.flow, "mood \(m.id) reads back from the lamp")
-            try await c.apply(m.state.tv, flow: m.state.flow)
+            try await c.apply(m.state.tv, flow: m.state.flow ? .beat : nil)
             let (g, f) = try await c.read(into: m.state.tv)
             check(g.on == m.state.tv.on && f == m.state.flow && (!g.on || f || g == m.state.tv), "mood \(m.id) reads back from the TV")
         }
@@ -31,6 +31,17 @@ func check(_ ok: Bool, _ what: String) {
             check(try await y.read(into: RoomState(top: g)).top == g, "ring reads back \(g.white == nil ? "colour" : "white")")
             try await c.apply(g)
             check(try await c.read(into: g).0 == g, "strip reads back \(g.white == nil ? "colour" : "white")")
+        }
+        for t in Tempo.allCases {
+            var p = Mood.builtIn[4].state
+            p.tempo = t
+            try await y.apply(p)
+            try await c.apply(p.tv, flow: t)
+            check(try await c.read(into: p.tv).flowing, "party at tempo \(t)")
+        }
+        for k in [2700.0, 4000, 6500] {
+            try await c.apply(Glow(bright: 60, white: k))
+            check(try await c.read(into: Glow()).0.white == nil, "white \(Int(k)) is mixed from colours on the strip")
         }
         async let older: Void = y.settle(main: nil, top: pink)
         try await Task.sleep(nanoseconds: 100_000_000)

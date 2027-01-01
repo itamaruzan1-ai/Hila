@@ -5,7 +5,7 @@ import SwiftUI
 struct RoomStage: View {
     let state: RoomState
     let part: Part
-    let accent: Color
+    let turn: (Date) -> Double
     let lampLink: Link
     let tvLink: Link
     let onSelect: (_ lamp: Bool) -> Void
@@ -16,17 +16,10 @@ struct RoomStage: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30, paused: !state.flow)) { t in
-            let turn = state.flow ? (t.date.timeIntervalSinceReferenceDate * 32).truncatingRemainder(dividingBy: 360) : 0
-            room(shifted(state.top, turn), shifted(state.tv, turn))
+            let d = state.flow ? turn(t.date) : 0
+            room(state.top.turned(d), state.tv.turned(d))
         }
         .environment(\.layoutDirection, .leftToRight)
-    }
-
-    private func shifted(_ g: Glow, _ d: Double) -> Glow {
-        guard d != 0 else { return g }
-        var g = g
-        g.paint(hue: (g.hue + d).truncatingRemainder(dividingBy: 360), sat: g.sat)
-        return g
     }
 
     /// The first tap selects at once; a second quick one on the same object switches it
@@ -74,7 +67,7 @@ struct RoomStage: View {
                 .position(x: w / 2, y: tvY)
 
                 lamp(top, lampW, lampH)
-                    .modifier(Chosen(on: part != .tv, color: accent, calm: calm))
+                    .modifier(Chosen(on: part != .tv && !state.flow, color: part == .main ? main.color : top.color, calm: calm))
                     .position(x: w / 2, y: lampY)
                     .onTapGesture { tap(lamp: true) }
                     .accessibilityElement()
@@ -83,7 +76,7 @@ struct RoomStage: View {
                     .accessibilityAction(named: "הדלקה או כיבוי") { onSelect(true); onToggle() }
 
                 screen(top, tvW, tvH)
-                    .modifier(Chosen(on: part == .tv, color: accent, calm: calm))
+                    .modifier(Chosen(on: part == .tv && !state.flow, color: tv.color, calm: calm))
                     .position(x: w / 2, y: tvY)
                     .onTapGesture { tap(lamp: false) }
                     .accessibilityElement()
@@ -183,7 +176,7 @@ private struct Spill<Shape: View>: View {
             .overlay(color.mask(ZStack(content: shape)))
             .opacity(level)
             .scaleEffect(lit || calm ? 1 : 0.5)
-            .animation(.easeInOut(duration: lit ? 0.6 : 0.8), value: lit)
+            .animation(.light, value: lit)
             .allowsHitTesting(false)
     }
 }

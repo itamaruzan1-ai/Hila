@@ -27,6 +27,8 @@ enum RoomControl {
     @discardableResult
     static func apply(_ s: RoomState, mood: String?, parts: Set<Part> = Set(Part.allCases)) async -> Outcome {
         await syncHosts()
+        let old = RoomStore.shared.state
+        if s.flow && !old.flow { RoomStore.shared.beforeParty = old }
         RoomStore.shared.state = s
         RoomStore.shared.currentMood = mood
         async let a = attempt { 
@@ -34,7 +36,7 @@ enum RoomControl {
             try await lamp.apply(s, parts: parts)
             if !s.flow { await lamp.settle(main: parts.contains(.main) ? s.main : nil, top: parts.contains(.top) ? s.top : nil) }
         }
-        async let b = attempt { if parts.contains(.tv) { try await tv.apply(s.tv, flow: s.flow) } }
+        async let b = attempt { if parts.contains(.tv) { try await tv.apply(s.tv, flow: s.flow ? s.tempo ?? .beat : nil) } }
         let r = await Outcome(lampError: a, tvError: b)
         reloadWidgets()
         return r

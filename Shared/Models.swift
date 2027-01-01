@@ -32,12 +32,56 @@ struct MainLight: Codable, Equatable, Hashable {
     var bright: Double = 100
 }
 
+/// How fast the party's colours follow each other
+enum Tempo: String, Codable, CaseIterable {
+    case slow, beat, wild
+    var title: String {
+        switch self {
+        case .slow: return "רגוע"
+        case .beat: return "קצבי"
+        case .wild: return "טירוף"
+        }
+    }
+    /// Milliseconds from one colour to the next in the lamp. The light always glides and never
+    /// goes dark in between, also at the fastest: flicker is unsafe for photosensitive people.
+    var step: Int {
+        switch self {
+        case .slow: return 4500
+        case .beat: return 1500
+        case .wild: return 500
+        }
+    }
+    /// The strip's own speed setting, 0-1000
+    var stripSpeed: Int {
+        switch self {
+        case .slow: return 250
+        case .beat: return 550
+        case .wild: return 850
+        }
+    }
+}
+
+/// One of the quick colours under the wheel
+struct Paint: Codable, Hashable {
+    var hue: Double
+    var sat: Double
+    var white: Double?
+
+    static let original: [Paint] = [
+        Paint(hue: 30, sat: 66), // the owner's favourite amber
+        Paint(hue: 30, sat: 20, white: 4000), Paint(hue: 220, sat: 12, white: 6500),
+        Paint(hue: 0, sat: 100), Paint(hue: 28, sat: 100), Paint(hue: 150, sat: 90),
+        Paint(hue: 228, sat: 95), Paint(hue: 285, sat: 85),
+    ]
+}
+
 struct RoomState: Codable, Equatable, Hashable {
     var main = MainLight()
     var top = Glow()
     var tv = Glow(hue: 210, sat: 85, bright: 80)
     /// Colours drift slowly around the wheel (party)
     var flow = false
+    var tempo: Tempo?
 }
 
 struct Mood: Codable, Identifiable, Equatable, Hashable {
@@ -113,6 +157,15 @@ final class RoomStore {
     var currentMood: String? {
         get { d.string(forKey: "mood") }
         set { d.set(newValue, forKey: "mood") }
+    }
+    var paints: [Paint] {
+        get { get("paints") ?? Paint.original }
+        set { put(newValue, "paints") }
+    }
+    /// What the room looked like before the party, to go back to
+    var beforeParty: RoomState? {
+        get { get("beforeParty") }
+        set { put(newValue, "beforeParty") }
     }
     var customMoods: [Mood] {
         get { get("custom") ?? [] }

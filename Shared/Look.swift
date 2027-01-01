@@ -9,6 +9,12 @@ extension Glow {
     var color: Color {
         white.map(MainLight.tint) ?? Color(hue: hue / 360, saturation: sat / 100 * 0.95, brightness: 1)
     }
+    func turned(_ degrees: Double) -> Glow {
+        guard degrees != 0 else { return self }
+        var g = self
+        g.paint(hue: (hue + degrees).truncatingRemainder(dividingBy: 360), sat: sat)
+        return g
+    }
     var strength: Double { on ? 0.35 + 0.65 * bright / 100 : 0 }
 }
 

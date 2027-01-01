@@ -138,6 +138,7 @@ struct RoundKey: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .animation(.easeOut(duration: 0.25), value: on)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
@@ -186,6 +187,7 @@ struct MoodTile: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .animation(.easeOut(duration: 0.35), value: selected)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

@@ -37,7 +37,7 @@ jobs:
       - run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
       - name: Draw screens
         run: |
-          swiftc -swift-version 5 -parse-as-library -suppress-warnings -o /tmp/draw Shared/*.swift App/{RoomModel,RoomStage,Controls,RoomView,SettingsView}.swift Preview/Draw.swift
+          swiftc -swift-version 5 -parse-as-library -suppress-warnings -o /tmp/draw Shared/*.swift App/{RoomModel,RoomStage,Controls,PartyCard,RoomView,SettingsView}.swift Preview/Draw.swift
           mkdir shots && ART_DIR=Shared/Art.xcassets /tmp/draw shots
       - uses: actions/upload-artifact@v4
         if: always()

@@ -13,14 +13,22 @@ struct RoomView: View {
     var body: some View {
         VStack(spacing: 10) {
             header
-            RoomStage(state: model.state, part: model.part, accent: model.accent,
+            RoomStage(state: model.state, part: model.part, turn: model.turn,
                       lampLink: model.lampLink, tvLink: model.tvLink,
                       onSelect: { lamp in choose { lamp ? model.selectLamp() : model.select(.tv) } },
                       onToggle: { model.toggle(model.part) })
                 .frame(minHeight: 190)
                 .zIndex(-1)
             moods
-            panel.padding(.horizontal, 10)
+            ZStack {
+                if model.state.flow {
+                    PartyCard(model: model, calm: calm).transition(change)
+                } else {
+                    panel.transition(change)
+                }
+            }
+            .animation(.easeInOut(duration: 0.45), value: model.state.flow)
+            .padding(.horizontal, 10)
         }
         .padding(.bottom, 6)
         .background {
@@ -29,7 +37,7 @@ struct RoomView: View {
                 // The whole room takes on a little of the light being changed
                 model.accent
                     .mask(EllipticalGradient(colors: [.white, .clear], center: .bottom, startRadiusFraction: 0, endRadiusFraction: 0.85))
-                    .opacity(model.isOn(model.part) ? 0.14 : 0.04)
+                    .opacity(model.state.flow ? 0 : model.isOn(model.part) ? 0.14 : 0.04)
             }
             .ignoresSafeArea()
         }
@@ -53,7 +61,7 @@ struct RoomView: View {
     }
 
     private func choose(_ f: () -> Void) { withAnimation(.snappy(duration: 0.35)) { f() } }
-    private func fade(_ f: () -> Void) { withAnimation(.easeInOut(duration: 0.6)) { f() } }
+    private func fade(_ f: () -> Void) { withAnimation(.light) { f() } }
 
     private var header: some View {
         HStack(spacing: 8) {
@@ -217,22 +225,21 @@ struct RoomView: View {
         }
     }
 
-    private static let whites: [(Double, String)] = [(2700, "לבן חם"), (4000, "לבן טבעי"), (6500, "לבן קר")]
-    private static let colors: [(Double, Double, String)] = [
-        (0, 100, "אדום"), (28, 100, "כתום"), (150, 90, "ירוק"), (228, 95, "כחול"), (285, 85, "סגול")]
-
     private var colorSwatches: some View {
         let p = model.part, g = model.glow(p)
         return HStack(spacing: 0) {
-            ForEach(Self.whites, id: \.0) { k, name in
-                Swatch(color: MainLight.tint(k), name: name, chosen: g.on && g.white.map { abs($0 - k) < 60 } == true) {
-                    fade { model.edit(p, final: true) { $0.white = k } }
+            ForEach(Array(model.paints.enumerated()), id: \.offset) { i, c in
+                let look = Glow(hue: c.hue, sat: c.sat, white: c.white)
+                let same = c.white == nil ? g.white == nil && abs(g.hue - c.hue) < 1.5 && abs(g.sat - c.sat) < 1.5
+                    : g.white.map { abs($0 - c.white!) < 60 } == true
+                Swatch(color: look.color, name: "צבע \(i + 1)", chosen: g.on && same) {
+                    fade { model.edit(p, final: true) { $0.paint(hue: c.hue, sat: c.sat); $0.white = c.white } }
                 }
-            }
-            ForEach(Self.colors, id: \.0) { h, s, name in
-                Swatch(color: Color(hue: h / 360, saturation: s / 100 * 0.95, brightness: 1), name: name,
-                       chosen: g.on && g.white == nil && abs(g.hue - h) < 1.5 && abs(g.sat - s) < 1.5) {
-                    fade { model.edit(p, final: true) { $0.paint(hue: h, sat: s) } }
+                .contextMenu {
+                    Button { model.keepPaint(at: i) } label: { Label("שמירת הצבע שדולק עכשיו", systemImage: "eyedropper.halffull") }
+                    if c != Paint.original[i] {
+                        Button { model.resetPaint(at: i) } label: { Label("חזרה לצבע המקורי", systemImage: "arrow.uturn.backward") }
+                    }
                 }
             }
         }

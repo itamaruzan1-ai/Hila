@@ -143,7 +143,8 @@ actor Yeelight {
     private func i(_ v: Double, _ lo: Int, _ hi: Int) -> Int { min(hi, max(lo, Int(v.rounded()))) }
 
     /// How long the room takes to change, on screen and in the lamp
-    static let fade = 600
+    /// Measured from the TV strip, whose own fade can't be changed, so that the two move together
+    static let fade = 1600
 
     private func knowPower() async { if ringOn == nil || mainOn == nil { _ = try? await read(into: RoomState()) } }
 
@@ -165,7 +166,7 @@ actor Yeelight {
             if mainOn != true { try await call("set_power", ["on", "smooth", Self.fade, 1]) }
             try await glide("", 2, i(m.kelvin, 2700, 6500), i(m.bright, 1, 100))
         } else if mainOn != false {
-            try await call("set_power", ["off", "smooth", 800])
+            try await call("set_power", ["off", "smooth", Self.fade])
         }
         let changed = mainOn != m.on
         mainOn = m.on
@@ -177,7 +178,7 @@ actor Yeelight {
         writes += 1
         await knowPower()
         guard g.on else {
-            try await call("bg_set_power", ["off", "smooth", 800])
+            try await call("bg_set_power", ["off", "smooth", Self.fade])
             ringOn = false
             return
         }
@@ -216,9 +217,9 @@ actor Yeelight {
         try await setTop(s.top)
         if s.flow && s.top.on {
             writes += 1
-            let b = i(s.top.bright, 1, 100)
+            let b = i(s.top.bright, 1, 100), ms = (s.tempo ?? .beat).step
             let step = [0xFF00AA, 0x7A00FF, 0x0060FF, 0x00FFC8, 0x38FF00, 0xFFB000, 0xFF2000]
-                .map { "1600,1,\($0),\(b)" }.joined(separator: ",")
+                .map { "\(ms),1,\($0),\(b)" }.joined(separator: ",")
             try await call("bg_start_cf", [0, 1, step])
         }
     }

@@ -11,8 +11,6 @@ actor CozyLife {
     private var opening: Task<LineClient, Error>?
     private var lastSN = 0
     private var onChange: (() -> Void)?
-    /// Whether this strip has white LEDs (attribute 3); learned on the first read
-    private var hasWhite: Bool?
 
     init(host: String, port: UInt16 = CozyLife.port) {
         self.host = host
@@ -80,37 +78,32 @@ actor CozyLife {
         var g = g
         if let p = n("1") { g.on = p > 0 }
         if let b = n("4"), b <= 1000 { g.bright = max(1, b / 10) }
-        hasWhite = n("3") != nil
-        // 65535 means "not in use", but not every strip clears the old colour when it shows white
-        if let k = g.white, let t = n("3"), t <= 1000, abs(2700 + t * 3.8 - k) < 5 {
-            // still the white we set
-        } else if let h = n("5"), let s = n("6"), h <= 360, s <= 1000 {
-            // A strip without white LEDs shows our whites as a pale colour; keep calling it white
-            if let k = g.white, hasWhite == false, Self.pale(k) == (Int(h), Int(s)) { g.white = k }
-            else { g.paint(hue: h, sat: s / 10) }
+        // 65535 means "not in use"
+        if let h = n("5"), let sa = n("6"), h <= 360, sa <= 1000 {
+            // Our whites come back as the pale colour they were mixed from; go on calling them white
+            if let k = g.white, abs(Double(Self.pale(k).0) - h) < 2, abs(Double(Self.pale(k).1) - sa) < 12 { g.white = k }
+            else { g.paint(hue: h, sat: sa / 10) }
         } else if let t = n("3"), t <= 1000 { g.white = 2700 + t * 3.8 }
         return (g, (n("2") ?? 0) > 0)
     }
 
+    /// The strip reports a colour temperature setting but has no white LEDs and ignores it.
+    /// White is mixed from its colours instead, the way the Home app does.
     private static func pale(_ kelvin: Double) -> (Int, Int) {
         let t = min(1, max(0, (kelvin - 2700) / 3800))
-        return t < 0.75 ? (30, Int((1 - t / 0.75) * 550)) : (215, Int((t - 0.75) / 0.25 * 150))
+        return t < 0.6 ? (30, Int((1 - t / 0.6) * 660)) : (220, Int((t - 0.6) / 0.4 * 160))
     }
 
-    func apply(_ g: Glow, flow: Bool = false) async throws {
+    func apply(_ g: Glow, flow: Tempo? = nil) async throws {
         guard g.on else { return try await set(["1": 0]) }
         let b = Int((min(100, max(1, g.bright)) * 10).rounded())
-        if flow {
+        if let flow {
             // Operator 03, then seven colours as HHHH SSSS TTTT
             let scene = "03" + [325, 269, 217, 167, 107, 41, 8]
                 .map { String(format: "%04X03E8FFFF", $0) }.joined()
-            return try await set(["1": 1, "2": 1, "4": b, "7": scene, "8": 500])
+            return try await set(["1": 1, "2": 1, "4": b, "7": scene, "8": flow.stripSpeed])
         }
         if let k = g.white {
-            if hasWhite == nil { _ = try await read(into: g) }
-            if hasWhite == true {
-                return try await set(["1": 1, "2": 0, "4": b, "3": Int(min(1000, max(0, (k - 2700) / 3.8)).rounded())])
-            }
             let (h, s) = Self.pale(k)
             return try await set(["1": 1, "2": 0, "4": b, "5": h, "6": s])
         }
