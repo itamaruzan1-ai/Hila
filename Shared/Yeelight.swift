@@ -108,7 +108,7 @@ actor Yeelight {
         if let b = Double(p["bright"] ?? "") { s.main.bright = b }
         if let k = Double(p["ct"] ?? ""), k > 0 { s.main.kelvin = min(6500, max(2700, k)) }
         s.top.on = p["bg_power"] == "on"
-        if let b = Double(p["bg_bright"] ?? ""), b > 0 { s.top.bright = b }
+        if p["bg_flowing"] != "1", let b = Double(p["bg_bright"] ?? ""), b > 0 { s.top.bright = b }
         ringOn = s.top.on
         mainOn = s.main.on
         if p["bg_flowing"] != "1" {
@@ -208,8 +208,7 @@ actor Yeelight {
         }
     }
 
-    func apply(_ s: RoomState, wasFlowing: Bool, parts: Set<Part> = Set(Part.allCases)) async throws {
-        if wasFlowing && parts.contains(.top) { _ = try? await call("bg_stop_cf") }
+    func apply(_ s: RoomState, parts: Set<Part> = Set(Part.allCases)) async throws {
         if parts.contains(.main) { try await setMain(s.main, topStays: parts.contains(.top) ? nil : s.top) }
         guard parts.contains(.top) else { return }
         // The main light may have pulled the ring with it
@@ -220,7 +219,7 @@ actor Yeelight {
             let b = i(s.top.bright, 1, 100)
             let step = [0xFF00AA, 0x7A00FF, 0x0060FF, 0x00FFC8, 0x38FF00, 0xFFB000, 0xFF2000]
                 .map { "1600,1,\($0),\(b)" }.joined(separator: ",")
-            try await call("bg_start_cf", [0, 0, step])
+            try await call("bg_start_cf", [0, 1, step])
         }
     }
 

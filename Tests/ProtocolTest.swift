@@ -11,7 +11,7 @@ func check(_ ok: Bool, _ what: String) {
         var s = try await y.read(into: RoomState())
         check(s.main.on && !s.top.on && s.top.hue == 240 && s.top.sat == 100, "read lamp, rgb mode")
         for m in Mood.builtIn {
-            try await y.apply(m.state, wasFlowing: true)
+            try await y.apply(m.state)
             if !m.state.flow { await y.settle(main: m.state.main, top: m.state.top) }
             s = try await y.read(into: m.state)
             check(s.main.on == m.state.main.on && (!s.main.on || s.main == m.state.main) && s.top == m.state.top && s.flow == m.state.flow, "mood \(m.id) reads back from the lamp")
