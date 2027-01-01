@@ -81,8 +81,10 @@ actor CozyLife {
         if let p = n("1") { g.on = p > 0 }
         if let b = n("4"), b <= 1000 { g.bright = max(1, b / 10) }
         hasWhite = n("3") != nil
-        // 65535 means "not in use"
-        if let h = n("5"), let s = n("6"), h <= 360, s <= 1000 {
+        // 65535 means "not in use", but not every strip clears the old colour when it shows white
+        if let k = g.white, let t = n("3"), t <= 1000, abs(2700 + t * 3.8 - k) < 5 {
+            // still the white we set
+        } else if let h = n("5"), let s = n("6"), h <= 360, s <= 1000 {
             // A strip without white LEDs shows our whites as a pale colour; keep calling it white
             if let k = g.white, hasWhite == false, Self.pale(k) == (Int(h), Int(s)) { g.white = k }
             else { g.paint(hue: h, sat: s / 10) }
