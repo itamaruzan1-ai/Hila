@@ -103,12 +103,15 @@ struct ColorWheel: View {
                 }
                 .onEnded { g in
                     timer?.cancel()
-                    if touch != .opened { send(g.location, r, true) }
+                    if touch == .resting || touch == .dragging { send(g.location, r, true) }
                     touch = nil
                 })
             .onChange(of: touching) { _, now in
                 // The system can take a touch away without an end
-                if !now { timer?.cancel(); touch = nil }
+                guard !now else { return }
+                timer?.cancel()
+                if touch == .dragging { onChange(glow.hue, glow.sat, true) }
+                touch = nil
             }
         }
         .aspectRatio(1, contentMode: .fit)
