@@ -77,8 +77,8 @@ enum RoomControl {
             // An alarm that rings again after a snooze must not start over, and a room that
             // is already lit must not go dark
             let now = try await lamp.read(into: store.state)
-            let recent = store.sunriseAt.map { Date().timeIntervalSince($0) < 2 * 3600 } ?? false
-            if now.main.on && (!now.main.isMoon || recent) { return }
+            let starting = store.sunriseAt.map { Date().timeIntervalSince($0) < 60 } ?? false
+            if now.main.on && (!now.main.isMoon || starting) { return }
         }
         var s = store.state
         s.flow = false
