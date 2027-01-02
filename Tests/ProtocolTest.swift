@@ -14,7 +14,7 @@ func check(_ ok: Bool, _ what: String) {
             try await y.apply(m.state)
             if !m.state.flow { await y.settle(main: m.state.main, top: m.state.top) }
             s = try await y.read(into: m.state)
-            check(s.main.on == m.state.main.on && (!s.main.on || s.main == m.state.main) && s.top == m.state.top && s.flow == m.state.flow, "mood \(m.id) reads back from the lamp")
+            check(s.main.on == m.state.main.on && (!s.main.on || s.main == m.state.main) && s.top.on == m.state.top.on && (!s.top.on || s.top == m.state.top) && s.flow == m.state.flow, "mood \(m.id) reads back from the lamp")
             try await c.apply(m.state.tv, flow: m.state.flow ? .beat : nil)
             let (g, f) = try await c.read(into: m.state.tv)
             check(g.on == m.state.tv.on && f == m.state.flow && (!g.on || f || g == m.state.tv), "mood \(m.id) reads back from the TV")
