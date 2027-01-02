@@ -57,26 +57,6 @@ struct RoomView: View {
                     .transition(calm ? .opacity : .scale(scale: 0.4, anchor: fineFrom).combined(with: .opacity))
             }
         }
-        .overlay(alignment: .bottom) {
-            if model.undo != nil {
-                HStack(spacing: 14) {
-                    Image(systemName: "power").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
-                    Text("הכול כבוי").font(.system(size: 15, weight: .medium, design: .rounded))
-                    Button { model.bringBack() } label: {
-                        Text("להחזיר").font(.system(size: 15, weight: .bold, design: .rounded))
-                            .padding(.horizontal, 16).frame(height: 36)
-                            .background(Capsule().fill(.white.opacity(0.18))).contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.leading, 20).padding(.trailing, 8).frame(height: 52)
-                .background(Capsule().fill(Color(red: 0.16, green: 0.14, blue: 0.24)))
-                .overlay(Capsule().strokeBorder(.white.opacity(0.16), lineWidth: 1))
-                .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
-                .padding(.bottom, 14)
-                .transition(calm ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-            }
-        }
         .environment(\.layoutDirection, .rightToLeft)
         .environment(\.locale, Locale(identifier: "he"))
         .foregroundStyle(.white)
@@ -84,7 +64,12 @@ struct RoomView: View {
         .sensoryFeedback(.selection, trigger: model.part)
         .sensoryFeedback(.impact(weight: .medium), trigger: [model.state.main.on, model.state.top.on, model.state.tv.on])
         .sensoryFeedback(.impact(weight: .heavy), trigger: model.shakes)
-        .onReceive(NotificationCenter.default.publisher(for: .shaken)) { _ in if !naming { model.shaken() } }
+        .onReceive(NotificationCenter.default.publisher(for: .shaken)) { _ in 
+            guard !naming else { return }
+            model.shaken()
+            // The way back is in the header, which the large wheel would hide
+            if fine, model.undo != nil { withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) { fine = false } }
+        }
         .sheet(isPresented: $ordering) { MoodOrder(model: model) }
         .sheet(isPresented: $showSettings) { SettingsView(model: model) }
         .alert("שם למצב", isPresented: $naming) {
@@ -106,24 +91,8 @@ struct RoomView: View {
         HStack(spacing: 8) {
             Text("אווירה").font(.system(size: 28, weight: .bold, design: .rounded))
             Spacer()
-            Menu {
-                if model.sleepUntil != nil {
-                    Button { model.cancelSleep() } label: { Label("ביטול טיימר השינה", systemImage: "xmark") }
-                } else {
-                    Button { model.startSleep() } label: { Label("טיימר שינה, \(Int(model.timers.sleepMinutes)) דקות", systemImage: "moon.zzz.fill") }
-                }
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "power").font(.system(size: 14, weight: .semibold))
-                    Text(model.sleepUntil.map { "ייכבה ב־" + $0.formatted(date: .omitted, time: .shortened) } ?? "כיבוי הכול")
-                        .font(.system(size: 14, weight: .semibold, design: .rounded)).monospacedDigit()
-                }
-                .padding(.horizontal, 14).frame(height: 40)
-                .modifier(Glass(radius: 20)).contentShape(Capsule())
-            } primaryAction: { model.allOff() }
-            .buttonStyle(.plain)
-            .opacity(model.anyOn ? 1 : 0.4).disabled(!model.anyOn)
-            .accessibilityHint("מכבה את כל התאורה בחדר. לחיצה ארוכה לטיימר שינה")
+            // After a shake the key that has nothing left to switch off brings the light back
+            if model.undo != nil { back.transition(change) } else { offKey.transition(change) }
             Button { showSettings = true } label: {
                 Image(systemName: "gearshape.fill").font(.system(size: 16, weight: .semibold))
                     .frame(width: 40, height: 40).modifier(Glass(radius: 20)).contentShape(Circle())
@@ -131,6 +100,41 @@ struct RoomView: View {
             .buttonStyle(.plain).accessibilityLabel("הגדרות")
         }
         .padding(.horizontal, 20).padding(.top, 6)
+    }
+
+    private var offKey: some View {
+        Menu {
+            if model.sleepUntil != nil {
+                Button { model.cancelSleep() } label: { Label("ביטול טיימר השינה", systemImage: "xmark") }
+            } else {
+                Button { model.startSleep() } label: { Label("טיימר שינה, \(Int(model.timers.sleepMinutes)) דקות", systemImage: "moon.zzz.fill") }
+            }
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "power").font(.system(size: 14, weight: .semibold))
+                Text(model.sleepUntil.map { "ייכבה ב־" + $0.formatted(date: .omitted, time: .shortened) } ?? "כיבוי הכול")
+                    .font(.system(size: 14, weight: .semibold, design: .rounded)).monospacedDigit()
+            }
+            .padding(.horizontal, 14).frame(height: 40)
+            .modifier(Glass(radius: 20)).contentShape(Capsule())
+        } primaryAction: { model.allOff() }
+        .buttonStyle(.plain)
+        .opacity(model.anyOn ? 1 : 0.4).disabled(!model.anyOn)
+        .accessibilityHint("מכבה את כל התאורה בחדר. לחיצה ארוכה לטיימר שינה")
+    }
+
+    private var back: some View {
+        Button { model.bringBack() } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "arrow.uturn.backward").font(.system(size: 14, weight: .semibold))
+                Text("להחזיר את האור").font(.system(size: 14, weight: .semibold, design: .rounded))
+            }
+            .lineLimit(1).fixedSize()
+            .padding(.horizontal, 14).frame(height: 40)
+            .background(Capsule().fill(.white.opacity(0.16)))
+            .modifier(Glass(radius: 20)).contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder private var moods: some View {
