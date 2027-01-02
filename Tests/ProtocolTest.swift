@@ -28,15 +28,16 @@ func check(_ ok: Bool, _ what: String) {
         }
         // The same run goes on when only the brightness changes, and starts over from another mood
         var wine = Mood.builtIn[5].state
-        let t0 = Date(), first = Pace.next(wine, after: RoomState(), nil, now: t0), old = wine
+        let t0 = Date(), first = Pace.next(wine, after: RoomState(), nil, now: t0), calmer = wine
         wine.top.bright = 50
-        check(wine.isWine && first.turn(t0) == 0 && Pace.next(wine, after: old, first, now: t0 + 20) == first, "wine goes on at another brightness")
+        check(wine.isWine && first.turn(t0) == 0 && Pace.next(wine, after: calmer, first, now: t0 + 20) == first, "wine goes on at another brightness")
         check(Pace.next(Mood.builtIn[4].state, after: wine, first, now: t0 + 20).turn(t0 + 20) == 0, "the party starts anew after wine")
-        try await c.apply(old.tv, flow: .wine)
-        var dim = old.tv
+        try await c.apply(calmer.tv, flow: .wine)
+        var dim = calmer.tv
         dim.bright = 12
         try await c.apply(dim, flow: .wine, goOn: true)
-        check(try await c.read(into: dim).flowing && c.read(into: dim).0.bright == 12, "strip goes on at another brightness")
+        let running = try await c.read(into: dim)
+        check(running.flowing && running.0.bright == 12, "strip goes on at another brightness")
 
         // The colours of the wine mood stay between rose and amber all the way round
         for t in stride(from: 0.0, to: 360, by: 1) {
