@@ -46,6 +46,22 @@ struct WheelFace: View {
     }
 }
 
+/// The point on a wheel. Under a finger it grows and rises, so that the colour stays in sight.
+struct Knob: View {
+    let color: Color
+    let size: CGFloat
+    let lifted: Bool
+    var body: some View {
+        Circle().fill(color)
+            .overlay(Circle().strokeBorder(.white, lineWidth: lifted ? 4 : 3))
+            .frame(width: lifted ? size * 2.2 : size, height: lifted ? size * 2.2 : size)
+            .shadow(color: .black.opacity(lifted ? 0.5 : 0.4), radius: lifted ? 9 : 4, y: lifted ? 5 : 2)
+            .offset(y: lifted ? -size * 1.35 : 0)
+            .animation(.spring(response: 0.28, dampingFraction: 0.72), value: lifted)
+            .allowsHitTesting(false)
+    }
+}
+
 struct ColorWheel: View {
     let glow: Glow
     /// The finger rested on the wheel; gives the wheel's place on the screen
@@ -67,11 +83,7 @@ struct ColorWheel: View {
             let d = min(geo.size.width, geo.size.height), r = d / 2, p = WheelFace.place(glow)
             ZStack {
                 WheelFace(d: d)
-                Circle()
-                    .fill(glow.color)
-                    .overlay(Circle().strokeBorder(.white, lineWidth: 3))
-                    .frame(width: 30, height: 30)
-                    .shadow(color: .black.opacity(0.4), radius: 4, y: 2)
+                Knob(color: glow.color, size: 30, lifted: touch == .dragging)
                     .position(x: r + p.x * (r - 14), y: r + p.y * (r - 14))
             }
             .frame(width: d, height: d)
@@ -117,6 +129,7 @@ struct ColorWheel: View {
         .aspectRatio(1, contentMode: .fit)
         .environment(\.layoutDirection, .leftToRight)
         .sensoryFeedback(.impact(weight: .heavy), trigger: opened)
+        .sensoryFeedback(trigger: glow.sat >= 100) { _, edge in edge && touch == .dragging ? .impact(weight: .light) : nil }
         .accessibilityLabel("גלגל צבעים")
         .accessibilityAction(named: "פתיחה בגדול") { onHold(.zero) }
     }

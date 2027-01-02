@@ -19,6 +19,25 @@ func check(_ ok: Bool, _ what: String) {
             let (g, f) = try await c.read(into: m.state.tv)
             check(g.on == m.state.tv.on && f == m.state.flow && (!g.on || f || g == m.state.tv), "mood \(m.id) reads back from the TV")
         }
+        // A round that begins in the middle is as long as a whole one and goes on to the right colour
+        let four = [(rgb: 0xFF0000, bright: 10), (rgb: 0x00FF00, bright: 20), (rgb: 0x0000FF, bright: 30), (rgb: 0xFFFFFF, bright: 40)]
+        for turn in [0.0, 0.3, 45, 89.9, 90, 200, 359.9] {
+            let v = Yeelight.round(four, at: turn, ms: 15000).map { $0.split(separator: ",").compactMap { Int($0) } }
+            let next = four[(Int((turn / 90).rounded(turn.truncatingRemainder(dividingBy: 90) > 89 ? .up : .down)) + 1) % 4]
+            check(v.map { $0[0] }.reduce(0, +) == 60000 && v[0][2] == next.rgb && v.allSatisfy { $0[0] >= 50 }, "round from \(turn)")
+        }
+        // The same run goes on when only the brightness changes, and starts over from another mood
+        var wine = Mood.builtIn[5].state
+        let t0 = Date(), first = Pace.next(wine, after: RoomState(), nil, now: t0), old = wine
+        wine.top.bright = 50
+        check(wine.isWine && first.turn(t0) == 0 && Pace.next(wine, after: old, first, now: t0 + 20) == first, "wine goes on at another brightness")
+        check(Pace.next(Mood.builtIn[4].state, after: wine, first, now: t0 + 20).turn(t0 + 20) == 0, "the party starts anew after wine")
+        try await c.apply(old.tv, flow: .wine)
+        var dim = old.tv
+        dim.bright = 12
+        try await c.apply(dim, flow: .wine, goOn: true)
+        check(try await c.read(into: dim).flowing && c.read(into: dim).0.bright == 12, "strip goes on at another brightness")
+
         // The colours of the wine mood stay between rose and amber all the way round
         for t in stride(from: 0.0, to: 360, by: 1) {
             let a = Wine.ring(turn: t, level: 20), b = Wine.tv(turn: t, level: 30)

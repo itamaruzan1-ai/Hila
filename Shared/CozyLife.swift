@@ -94,10 +94,12 @@ actor CozyLife {
         return t < 0.6 ? (30, Int((1 - t / 0.6) * 660)) : (220, Int((t - 0.6) / 0.4 * 160))
     }
 
-    func apply(_ g: Glow, flow: Tempo? = nil) async throws {
+    /// `goOn`: the colours are already running as asked; only the brightness is new
+    func apply(_ g: Glow, flow: Tempo? = nil, goOn: Bool = false) async throws {
         guard g.on else { return try await set(["1": 0]) }
         let b = Int((min(100, max(1, g.bright)) * 10).rounded())
         if let flow {
+            if goOn, try await read(into: g).flowing { return try await set(["4": b]) }
             // Operator 03, then seven colours as HHHH SSSS TTTT
             let colors = flow == .wine ? Wine.strip : [325, 269, 217, 167, 107, 41, 8].map { (hue: $0, sat: 1000) }
             let scene = "03" + colors.map { String(format: "%04X%04XFFFF", $0.hue, $0.sat) }.joined()

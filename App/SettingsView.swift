@@ -16,6 +16,9 @@ struct SettingsView: View {
                 sleep
                 untouched
                 Section {
+                    Toggle("שקשוק מכבה הכול", isOn: $model.shakeOff).tint(.orange)
+                } footer: { Text("כשאווירה פתוחה על המסך. אחרי הכיבוי אפשר להחזיר את מה שדלק.") }
+                Section {
                     row("מנורה", $lamp, model.lampLink)
                     row("טלוויזיה", $tv, model.tvLink)
                     Button {

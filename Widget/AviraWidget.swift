@@ -41,7 +41,7 @@ struct MoodsView: View {
         let moods = entry.moods.prefix(8)
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 4), spacing: 7) {
             ForEach(moods) { m in
-                Button(intent: SetMoodIntent(m)) { tile(m.name, entry.mood == m.id) { MoodArt(mood: m) } }.buttonStyle(.plain)
+                Button(intent: ToggleMoodIntent(m)) { tile(m.name, entry.mood == m.id) { MoodArt(mood: m) } }.buttonStyle(.plain)
             }
             if moods.count < 8 {
                 Button(intent: AllOffIntent()) {

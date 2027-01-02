@@ -44,6 +44,28 @@ struct SetMoodIntent: AppIntent {
     }
 }
 
+/// A mood's tile in the widget: a second tap on the mood that is lit puts everything out.
+/// Siri and Shortcuts use SetMoodIntent, where asking twice must not do that.
+struct ToggleMoodIntent: AppIntent {
+    static var title: LocalizedStringResource = "מצב מהווידג'ט"
+    static var isDiscoverable = false
+    @Parameter(title: "מצב") var id: String
+    init() {}
+    init(_ m: Mood) { id = m.id }
+
+    func perform() async throws -> some IntentResult {
+        let store = RoomStore.shared
+        var s = store.state
+        if store.currentMood == id, s.main.on || s.top.on || s.tv.on {
+            s.main.on = false; s.top.on = false; s.tv.on = false; s.flow = false
+            try await run(s, mood: nil)
+        } else if let m = store.moods.first(where: { $0.id == id }) {
+            try await run(m.state, mood: m.id)
+        }
+        return .result()
+    }
+}
+
 enum NamedColor: String, AppEnum, CaseIterable {
     case red, orange, yellow, green, turquoise, blue, purple, pink, white
     static var typeDisplayRepresentation: TypeDisplayRepresentation = "צבע"

@@ -92,6 +92,38 @@ enum Tempo: String, Codable, CaseIterable {
     var colors: Int { self == .wine ? Wine.ceiling.count : 7 }
 }
 
+/// Where a run of changing colours is at any moment. It is kept with the room, so that a new
+/// brightness, or opening the app again, carries on from the same colour.
+struct Pace: Codable, Equatable {
+    /// 0-360 is one whole round
+    var base = 0.0
+    var from: Date
+    var speed: Double
+
+    /// A new run. The wine mood first takes the usual fade to arrive at its first colour.
+    init(_ t: Tempo, now: Date = Date()) {
+        from = t == .wine ? now.addingTimeInterval(1.6) : now
+        speed = Self.speed(t)
+    }
+
+    private static func speed(_ t: Tempo) -> Double { 360_000 / Double(t.step * t.colors) }
+
+    func turn(_ now: Date) -> Double {
+        (base + max(0, now.timeIntervalSince(from)) * speed).truncatingRemainder(dividingBy: 360)
+    }
+
+    /// The pace of `s` when it follows `old`: the same run goes on, also at another tempo
+    static func next(_ s: RoomState, after old: RoomState, _ pace: Pace?, now: Date = Date()) -> Pace {
+        let t = s.tempo ?? .beat
+        guard let pace, old.flow, old.isWine == s.isWine else { return Pace(t, now: now) }
+        if pace.speed == speed(t) { return pace }
+        var p = Pace(t, now: now)
+        p.base = pace.turn(now)
+        p.from = now
+        return p
+    }
+}
+
 /// The colours of the wine mood
 enum Wine {
     /// The ring: wine, deep red, amber, dark rose. Every second one is a little brighter: that is the breath.
@@ -257,6 +289,19 @@ final class RoomStore {
         get { get("beforeParty") }
         set { put(newValue, "beforeParty") }
     }
+    var pace: Pace? {
+        get { get("pace") }
+        set { put(newValue, "pace") }
+    }
+    /// The user's own order of the moods, by id
+    var moodOrder: [String] {
+        get { get("moodOrder") ?? [] }
+        set { put(newValue, "moodOrder") }
+    }
+    var shakeOff: Bool {
+        get { d.object(forKey: "shakeOff") as? Bool ?? true }
+        set { d.set(newValue, forKey: "shakeOff") }
+    }
     var customMoods: [Mood] {
         get { get("custom") ?? [] }
         set { put(newValue, "custom") }
@@ -268,10 +313,13 @@ final class RoomStore {
     }
     var moods: [Mood] {
         let o = overrides
-        return Mood.builtIn.map { m in
+        let all = Mood.builtIn.map { m in
             var m = m
             if let s = o[m.id] { m.state = s }
             return m
         } + customMoods
+        let order = moodOrder
+        // Whatever the order doesn't know yet comes last, as it was
+        return order.compactMap { id in all.first { $0.id == id } } + all.filter { !order.contains($0.id) }
     }
 }

@@ -1,13 +1,12 @@
 import SwiftUI
 
-/// The wheel over the whole screen, for an exact colour. The point moves along with the finger from
-/// where it is, and the slower the finger the smaller its steps. A tap takes it straight to a place.
+/// The wheel over the whole screen, for an exact colour. The point comes to the finger and stays with it.
 struct FineWheel: View {
     @ObservedObject var model: RoomModel
     let close: () -> Void
 
     @State private var spot: CGPoint?
-    @State private var last: DragGesture.Value?
+    @GestureState private var down = false
     @State private var saving = false
     @State private var saved = 0
 
@@ -57,6 +56,7 @@ struct FineWheel: View {
             .ignoresSafeArea()
         }
         .sensoryFeedback(.success, trigger: saved)
+        .sensoryFeedback(trigger: glow.sat >= 100) { _, edge in edge && spot != nil ? .impact(weight: .light) : nil }
     }
 
     private var wheel: some View {
@@ -66,41 +66,19 @@ struct FineWheel: View {
             let at = CGPoint(x: r + p.x * reach, y: r + p.y * reach)
             ZStack {
                 WheelFace(d: d)
-                Circle().fill(glow.color)
-                    .overlay(Circle().strokeBorder(.white, lineWidth: 3))
-                    .frame(width: 34, height: 34)
-                    .shadow(color: .black.opacity(0.4), radius: 4, y: 2)
+                Knob(color: glow.color, size: 36, lifted: spot != nil)
                     .position(at)
-                // The finger hides the point, so the colour is shown above it
-                Circle().fill(glow.color)
-                    .overlay(Circle().strokeBorder(.white, lineWidth: 4))
-                    .frame(width: 76, height: 76)
-                    .shadow(color: .black.opacity(0.5), radius: 10, y: 4)
-                    .scaleEffect(last == nil ? 0.3 : 1, anchor: .bottom)
-                    .opacity(last == nil ? 0 : 1)
-                    .position(x: last?.location.x ?? at.x, y: (last?.location.y ?? at.y) - 88)
-                    .animation(.spring(response: 0.28, dampingFraction: 0.75), value: last == nil)
-                    .allowsHitTesting(false)
+                    // Comes over to the finger instead of appearing there, and is then right under it
+                    .animation(.interactiveSpring(response: 0.14, dampingFraction: 0.9), value: at)
             }
             .frame(width: d, height: d)
             .contentShape(Circle())
             .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { g in
-                    let before = last
-                    last = g
-                    guard let before, hypot(g.translation.width, g.translation.height) > 4 else { return }
-                    let speed = hypot(g.velocity.width, g.velocity.height)
-                    let gain = min(1, max(0.2, speed / 320))
-                    move(CGPoint(x: p.x + (g.location.x - before.location.x) / reach * gain,
-                                 y: p.y + (g.location.y - before.location.y) / reach * gain), final: false)
-                }
-                .onEnded { g in
-                    let tap = hypot(g.translation.width, g.translation.height) <= 4
-                    let to = tap ? CGPoint(x: (g.location.x - r) / reach, y: (g.location.y - r) / reach) : p
-                    last = nil
-                    if tap { withAnimation(.light) { move(to, final: true) } } else { move(to, final: true) }
-                    spot = nil
-                })
+                .updating($down) { _, s, _ in s = true }
+                .onChanged { g in move(CGPoint(x: (g.location.x - r) / reach, y: (g.location.y - r) / reach)) }
+                // A finger rolls a little as it leaves, so the last place it was held counts
+                .onEnded { _ in finish() })
+            .onChange(of: down) { _, now in if !now { finish() } }
             .position(x: geo.size.width / 2, y: geo.size.height / 2)
         }
         .aspectRatio(1, contentMode: .fit)
@@ -108,11 +86,17 @@ struct FineWheel: View {
         .accessibilityLabel("גלגל צבעים גדול")
     }
 
-    private func move(_ to: CGPoint, final: Bool) {
+    private func move(_ to: CGPoint) {
         let k = max(1, hypot(to.x, to.y)), q = CGPoint(x: to.x / k, y: to.y / k)
         spot = q
         let (h, s) = WheelFace.color(q.x, q.y)
-        model.edit(model.part, final: final) { $0.paint(hue: h, sat: s) }
+        model.edit(model.part, final: false) { $0.paint(hue: h, sat: s) }
+    }
+
+    private func finish() {
+        guard spot != nil else { return }
+        spot = nil
+        model.edit(model.part, final: true) { _ in }
     }
 
     private var shelf: some View {

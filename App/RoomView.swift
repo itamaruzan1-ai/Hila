@@ -9,6 +9,7 @@ struct RoomView: View {
     @State private var showSettings = false
     @State private var naming = false
     @State private var newName = ""
+    @State private var ordering = false
     @State private var fine = false
     @State private var fineFrom = UnitPoint.center
     @State private var screen = CGRect.zero
@@ -56,12 +57,35 @@ struct RoomView: View {
                     .transition(calm ? .opacity : .scale(scale: 0.4, anchor: fineFrom).combined(with: .opacity))
             }
         }
+        .overlay(alignment: .bottom) {
+            if model.undo != nil {
+                HStack(spacing: 14) {
+                    Image(systemName: "power").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
+                    Text("הכול כבוי").font(.system(size: 15, weight: .medium, design: .rounded))
+                    Button { model.bringBack() } label: {
+                        Text("להחזיר").font(.system(size: 15, weight: .bold, design: .rounded))
+                            .padding(.horizontal, 16).frame(height: 36)
+                            .background(Capsule().fill(.white.opacity(0.18))).contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.leading, 20).padding(.trailing, 8).frame(height: 52)
+                .background(Capsule().fill(Color(red: 0.16, green: 0.14, blue: 0.24)))
+                .overlay(Capsule().strokeBorder(.white.opacity(0.16), lineWidth: 1))
+                .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
+                .padding(.bottom, 14)
+                .transition(calm ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
+        }
         .environment(\.layoutDirection, .rightToLeft)
         .environment(\.locale, Locale(identifier: "he"))
         .foregroundStyle(.white)
         .sensoryFeedback(.impact(weight: .light), trigger: model.moodID)
         .sensoryFeedback(.selection, trigger: model.part)
         .sensoryFeedback(.impact(weight: .medium), trigger: [model.state.main.on, model.state.top.on, model.state.tv.on])
+        .sensoryFeedback(.impact(weight: .heavy), trigger: model.shakes)
+        .onReceive(NotificationCenter.default.publisher(for: .shaken)) { _ in if !naming { model.shaken() } }
+        .sheet(isPresented: $ordering) { MoodOrder(model: model) }
         .sheet(isPresented: $showSettings) { SettingsView(model: model) }
         .alert("שם למצב", isPresented: $naming) {
             TextField("למשל: ערב שבת", text: $newName)
@@ -121,6 +145,7 @@ struct RoomView: View {
                 MoodTile(mood: m, selected: model.moodID == m.id) { model.apply(m) }
                     .contextMenu {
                         Button { model.retune(m) } label: { Label("עדכון לפי מה שדולק עכשיו", systemImage: "arrow.triangle.2.circlepath") }
+                        Button { ordering = true } label: { Label("שינוי סדר", systemImage: "arrow.left.arrow.right") }
                         if m.art == nil {
                             Button(role: .destructive) { model.remove(m) } label: { Label("מחיקה", systemImage: "trash") }
                         } else if model.isRetuned(m) {

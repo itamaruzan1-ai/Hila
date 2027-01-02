@@ -55,6 +55,7 @@ final class RoomModel: ObservableObject {
         moods = store.moods
         paints = store.paints
         timers = store.timers
+        shakeOff = store.shakeOff
         sleepUntil = store.sleepUntil
         if preview != nil { lampLink = .ok; tvLink = .ok }
     }
@@ -67,7 +68,7 @@ final class RoomModel: ObservableObject {
         sleepUntil = store.sleepUntil.flatMap { $0 > Date() ? $0 : nil }
         sentTop = nil; sentMain = nil
         if timers.autoOff { Reminder.ask() }
-        if state.flow { setPace(state) }
+        pace = store.pace ?? (state.flow ? Pace(state.tempo ?? .beat) : nil)
         loop?.cancel()
         loop = Task {
             await lamp.onRemoteChange { [weak self] in Task { @MainActor in self?.remoteChanged() } }
@@ -234,7 +235,7 @@ final class RoomModel: ObservableObject {
             case .top: s.top.on.toggle()
             case .tv: s.tv.on.toggle()
             }
-            if s.top.on || s.tv.on { setRoom(s, mood: moodID) } else { s.flow = false; setRoom(s, mood: nil) }
+            if s.top.on || s.tv.on { setRoom(s, mood: moodID, parts: p == .tv ? [.tv] : p == .top ? [.top] : [.main, .top]) } else { s.flow = false; setRoom(s, mood: nil) }
             return
         }
         touch(final: true)
@@ -261,6 +262,7 @@ final class RoomModel: ObservableObject {
 
     private func touch(final: Bool) {
         lastEdit = Date()
+        undo = nil
         moodID = nil
         store.currentMood = nil
         if sleepUntil != nil {
@@ -350,7 +352,46 @@ final class RoomModel: ObservableObject {
 
     // MARK: - Moods
 
-    func apply(_ m: Mood) { setRoom(m.state, mood: m.id) }
+    /// A second tap on the mood that is lit puts everything out
+    func apply(_ m: Mood) {
+        undo = nil
+        if moodID == m.id && anyOn { allOff() } else { setRoom(m.state, mood: m.id) }
+    }
+
+    func reorder(_ from: IndexSet, _ to: Int) {
+        moods.move(fromOffsets: from, toOffset: to)
+        store.moodOrder = moods.map(\.id)
+        moodsChanged()
+    }
+
+    // MARK: - Shaking
+
+    @Published var shakeOff: Bool { didSet { store.shakeOff = shakeOff } }
+    /// What was lit before the phone was shaken, for as long as it can be brought back
+    @Published private(set) var undo: Before?
+    @Published private(set) var shakes = 0
+    struct Before { let state: RoomState, mood: String?, party: RoomState? }
+
+    func shaken() {
+        guard shakeOff, anyOn else { return }
+        shakes += 1
+        let b = Before(state: state, mood: moodID, party: store.beforeParty)
+        allOff()
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { undo = b }
+        let mine = shakes
+        Task {
+            try? await Task.sleep(nanoseconds: 7_000_000_000)
+            if mine == shakes { withAnimation(.easeInOut(duration: 0.3)) { undo = nil } }
+        }
+    }
+
+    func bringBack() {
+        guard let b = undo else { return }
+        setRoom(b.state, mood: b.mood)
+        withAnimation(.easeInOut(duration: 0.3)) { undo = nil }
+        // The room before the party is not the dark one of a moment ago
+        if b.state.flow { Task { await moodTask?.value; store.beforeParty = b.party } }
+    }
 
     var anyOn: Bool { state.main.on || state.top.on || state.tv.on }
 
@@ -411,22 +452,10 @@ final class RoomModel: ObservableObject {
 
     // MARK: - Party
 
-    /// Where the colours are on the wheel now. Changing the tempo carries on from the same colour.
-    private var turnBase = 0.0
-    private var turnFrom = Date()
-    private var turnSpeed = 0.0
+    private var pace: Pace?
 
-    func turn(_ now: Date) -> Double {
-        state.flow ? (turnBase + max(0, now.timeIntervalSince(turnFrom)) * turnSpeed).truncatingRemainder(dividingBy: 360) : 0
-    }
-
-    private func setPace(_ s: RoomState) {
-        let now = Date()
-        let t = s.tempo ?? .beat
-        turnBase = t == .wine ? 0 : turn(now)
-        turnFrom = t == .wine ? now.addingTimeInterval(Double(Yeelight.fade) / 1000) : now
-        turnSpeed = 360_000 / Double(t.step * t.colors)
-    }
+    /// Where the changing colours are now, 0-360 for a whole round
+    func turn(_ now: Date) -> Double { state.flow ? pace?.turn(now) ?? 0 : 0 }
 
     func setTempo(_ t: Tempo) {
         guard t != (state.tempo ?? .beat) else { return }
@@ -435,7 +464,7 @@ final class RoomModel: ObservableObject {
         setRoom(s, mood: moodID, parts: [.top, .tv])
     }
 
-    /// Shown while the finger moves, sent when it lets go: every change starts the lamps' colour run again
+    /// Shown while the finger moves, sent when it lets go. The colours go on from where they are.
     func partyBright(_ b: Double, final: Bool) {
         lastEdit = Date()
         state.top.bright = b
@@ -450,7 +479,7 @@ final class RoomModel: ObservableObject {
     }
 
     private func setRoom(_ s: RoomState, mood: String?, parts: Set<Part> = Set(Part.allCases)) {
-        if s.flow { setPace(s) }
+        if s.flow { pace = Pace.next(s, after: state, pace) }
         if s.flow && !state.flow { store.beforeParty = state }
         lastEdit = Date()
         dragging = false
@@ -468,6 +497,7 @@ final class RoomModel: ObservableObject {
             await senders.0?.value
             await senders.1?.value
             let r = await RoomControl.apply(s, mood: mood, parts: parts)
+            if mine == moodCount && s.flow { pace = store.pace }
             if state != s { store.state = state; store.currentMood = moodID }
             lampLink = r.lampError == nil ? .ok : .missing
             tvLink = r.tvError == nil ? .ok : .missing

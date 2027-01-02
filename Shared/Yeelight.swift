@@ -342,7 +342,27 @@ actor Yeelight {
         }
     }
 
-    func apply(_ s: RoomState, hold: Double? = nil, parts: Set<Part> = Set(Part.allCases)) async throws {
+    /// One round that begins in the middle: the rest of the step we are in, all the others, and at the
+    /// end the part of the step that was skipped. Repeated, it is the same round over and over.
+    static func round(_ c: [(rgb: Int, bright: Int)], at turn: Double, ms: Int) -> [String] {
+        let n = c.count
+        var p = turn / 360 * Double(n)
+        // The lamp takes no step shorter than 50 ms
+        let edge = 60 / Double(ms)
+        if p - p.rounded(.down) < edge || p.rounded(.up) - p < edge { p = p.rounded() }
+        let k = Int(p), f = p - Double(k)
+        func step(_ ms: Int, _ x: (rgb: Int, bright: Int)) -> String { "\(ms),1,\(x.rgb),\(x.bright)" }
+        var out = (1...n).map { j in step(j == 1 ? ms - Int(Double(ms) * f) : ms, c[(k + j) % n]) }
+        if f > 0 {
+            let a = c[k % n], b = c[(k + 1) % n]
+            func mix(_ x: Int, _ y: Int) -> Int { Int((Double(x) + Double(y - x) * f).rounded()) }
+            let rgb = [16, 8, 0].reduce(0) { $0 | mix(a.rgb >> $1 & 255, b.rgb >> $1 & 255) << $1 }
+            out.append(step(Int(Double(ms) * f), (max(1, rgb), mix(a.bright, b.bright))))
+        }
+        return out
+    }
+
+    func apply(_ s: RoomState, hold: Double? = nil, pace: Pace? = nil, parts: Set<Part> = Set(Part.allCases)) async throws {
         if parts == [.main, .top] || parts.count == 3, s.main.on, s.main.isMoon {
             // Moonlight may take a moment to come down to, so the ring goes ahead
             ringOn = nil
@@ -353,26 +373,29 @@ actor Yeelight {
         guard parts.contains(.top) else { return }
         // The main light may have pulled the ring with it
         if parts.contains(.main) { ringOn = nil }
-        try await setTop(s.top)
-        if s.flow && s.top.on {
-            writes += 1
-            let b = i(s.top.bright, 1, 100), ms = (s.tempo ?? .beat).step
-            var colors = [0xFF00AA, 0x7A00FF, 0x0060FF, 0x00FFC8, 0x38FF00, 0xFFB000, 0xFF2000]
-                .map { "\(ms),1,\($0),\(b)" }
+        guard s.flow && s.top.on else { return try await setTop(s.top) }
+        do {
+            let tempo = s.tempo ?? .beat, run = pace ?? Pace(tempo)
+            let colors: [(rgb: Int, bright: Int)]
             if s.isWine {
-                // Arrive at the first colour at the usual pace; the slow changes start from there
+                // Arrive at the colour of the moment at the usual pace; the slow changes go on from there
+                let fade = Double(Self.fade) / 1000
+                try await setTop(Wine.ring(turn: run.turn(Date().addingTimeInterval(fade)), level: s.top.bright))
                 let mine = writes
                 try? await Task.sleep(nanoseconds: UInt64(Self.fade) * 1_000_000)
                 if mine != writes { return }
-                colors = (1...Wine.ceiling.count).map { n in
-                    let g = Wine.ring(n, level: s.top.bright)
-                    return Self.still(g, ms: ms)
-                }
+                colors = (0..<Wine.ceiling.count).map { let g = Wine.ring($0, level: s.top.bright); return (max(1, g.rgb), i(g.bright, 1, 100)) }
+            } else {
+                await knowPower()
+                if ringOn != true { try await call("bg_set_power", ["on", "smooth", Self.fade]) }
+                ringOn = true
+                colors = [0xFF2000, 0xFF00AA, 0x7A00FF, 0x0060FF, 0x00FFC8, 0x38FF00, 0xFFB000].map { ($0, i(s.top.bright, 1, 100)) }
             }
-            let step = colors.joined(separator: ",")
+            writes += 1
+            let steps = Self.round(colors, at: run.turn(Date()), ms: tempo.step)
             // With a limit, the party also ends by itself
-            let count = hold.map { max(colors.count, Int($0 * 60_000) / ms) } ?? 0
-            try await call("bg_start_cf", [count, hold == nil ? 1 : 2, step])
+            let count = hold.map { max(steps.count, Int($0 * 60_000 / Double(tempo.step * colors.count) * Double(steps.count))) } ?? 0
+            try await call("bg_start_cf", [count, hold == nil ? 1 : 2, steps.joined(separator: ",")])
             if parts.contains(.main) { await timer(s.main.on ? hold : nil) }
         }
     }

@@ -29,16 +29,19 @@ enum RoomControl {
         await syncHosts()
         let old = RoomStore.shared.state
         if s.flow && !old.flow { RoomStore.shared.beforeParty = old }
+        let pace = s.flow ? Pace.next(s, after: old, RoomStore.shared.pace) : nil
+        let goOn = s.flow && old.flow && s.tempo == old.tempo && old.tv.on
+        RoomStore.shared.pace = pace
         RoomStore.shared.state = s
         RoomStore.shared.sleepUntil = nil
         let hold = RoomStore.shared.timers.untouched
         RoomStore.shared.currentMood = mood
         async let a = attempt { 
             guard parts != [.tv] else { return }
-            try await lamp.apply(s, hold: hold, parts: parts)
+            try await lamp.apply(s, hold: hold, pace: pace, parts: parts)
             if !s.flow { await lamp.settle(main: parts.contains(.main) ? s.main : nil, top: parts.contains(.top) ? s.top : nil, hold: hold) }
         }
-        async let b = attempt { if parts.contains(.tv) { try await tv.apply(s.tv, flow: s.flow ? s.tempo ?? .beat : nil) } }
+        async let b = attempt { if parts.contains(.tv) { try await tv.apply(s.tv, flow: s.flow ? s.tempo ?? .beat : nil, goOn: goOn) } }
         let r = await Outcome(lampError: a, tvError: b)
         if r.lampError == nil { remind(s) }
         reloadWidgets()
