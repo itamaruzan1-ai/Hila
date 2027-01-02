@@ -19,8 +19,9 @@ extension Glow {
 }
 
 extension MainLight {
-    var color: Color { Self.tint(kelvin) }
-    var strength: Double { on ? 0.3 + 0.7 * bright / 100 : 0 }
+    static let moonColor = Color(red: 1, green: 0.69, blue: 0.36)
+    var color: Color { isMoon ? Self.moonColor : Self.tint(kelvin) }
+    var strength: Double { !on ? 0 : isMoon ? 0.2 + 0.22 * bright / 100 : 0.3 + 0.7 * bright / 100 }
     static func tint(_ k: Double) -> Color {
         let t = min(1, max(0, (k - 2700) / 3800))
         return Color(red: 1 - 0.17 * t, green: 0.80 + 0.12 * t, blue: 0.55 + 0.45 * t)

@@ -122,3 +122,49 @@ struct ToggleTopIntent: SetValueIntent {
         return .result()
     }
 }
+
+/// One of the user's own colours, from the widget
+struct SetPaintIntent: AppIntent {
+    static var title: LocalizedStringResource = "צבע מהשורה שלי"
+    static var isDiscoverable = false
+    @Parameter(title: "מספר") var index: Int
+    init() {}
+    init(_ i: Int) { index = i }
+
+    func perform() async throws -> some IntentResult {
+        let p = RoomStore.shared.paints
+        guard p.indices.contains(index) else { return .result() }
+        var s = RoomStore.shared.state
+        s.flow = false
+        s.top = Glow(on: true, hue: p[index].hue, sat: p[index].sat, bright: max(20, s.top.bright), white: p[index].white)
+        s.tv = Glow(on: true, hue: p[index].hue, sat: p[index].sat, bright: max(20, s.tv.bright), white: p[index].white)
+        try await run(s, mood: nil, parts: [.top, .tv])
+        return .result()
+    }
+}
+
+struct SunriseIntent: AppIntent {
+    static var title: LocalizedStringResource = "זריחה"
+    static var description = IntentDescription("אור שמתחזק לאט מאור ירח ועד אור בוקר. מתאים לאוטומציה של השעון המעורר.")
+    @Parameter(title: "משך בדקות", description: "ריק: לפי ההגדרות באפליקציה", inclusiveRange: (1, 60)) var minutes: Int?
+    static var parameterSummary: some ParameterSummary { Summary("זריחה") { \.$minutes } }
+
+    func perform() async throws -> some IntentResult {
+        do { try await RoomControl.sunrise(minutes: minutes.map(Double.init)) }
+        catch { throw RoomError(text: "לא הצלחתי להגיע למנורה. האייפון מחובר לרשת של הבית?") }
+        return .result()
+    }
+}
+
+struct FallAsleepIntent: AppIntent {
+    static var title: LocalizedStringResource = "טיימר שינה"
+    static var description = IntentDescription("האור בתקרה יורד לאט ונכבה. הטלוויזיה נכבית מיד.")
+    @Parameter(title: "משך בדקות", description: "ריק: לפי ההגדרות באפליקציה", inclusiveRange: (1, 120)) var minutes: Int?
+    static var parameterSummary: some ParameterSummary { Summary("טיימר שינה") { \.$minutes } }
+
+    func perform() async throws -> some IntentResult {
+        do { try await RoomControl.fallAsleep(minutes: minutes.map(Double.init)) }
+        catch { throw RoomError(text: "לא הצלחתי להגיע למנורה. האייפון מחובר לרשת של הבית?") }
+        return .result()
+    }
+}

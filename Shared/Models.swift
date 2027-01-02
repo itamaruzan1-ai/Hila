@@ -38,6 +38,21 @@ struct MainLight: Codable, Equatable, Hashable {
     var on = true
     var kelvin: Double = 4000
     var bright: Double = 100
+    /// The lamp's separate moonlight mode, far weaker than 1% of the ordinary light. Its warmth is fixed.
+    var moon: Bool?
+    var isMoon: Bool { moon == true }
+}
+
+/// Everything about lights that change by the clock
+struct Timers: Codable, Equatable {
+    var sunMinutes = 10.0
+    var sunBright = 60.0
+    var sunKelvin = 4000.0
+    var sleepMinutes = 20.0
+    var autoOff = true
+    var autoHours = 4.0
+    /// Minutes until the lights go out by themselves; nil when that is switched off
+    var untouched: Double? { autoOff ? autoHours * 60 : nil }
 }
 
 /// How fast the party's colours follow each other
@@ -74,6 +89,13 @@ struct Paint: Codable, Hashable {
     var hue: Double
     var sat: Double
     var white: Double?
+
+    func matches(_ g: Glow) -> Bool {
+        guard g.on else { return false }
+        if let w = white { return g.white.map { abs($0 - w) < 60 } == true }
+        return g.white == nil && abs(g.hue - hue) < 1.5 && abs(g.sat - sat) < 1.5
+    }
+    var glow: Glow { Glow(hue: hue, sat: sat, white: white) }
 
     static let original: [Paint] = [
         Paint(hue: 30, sat: 66), // the owner's favourite amber
@@ -116,8 +138,8 @@ struct Mood: Codable, Identifiable, Equatable, Hashable {
             main: MainLight(on: false, kelvin: 2700, bright: 20),
             top: Glow(hue: 232, sat: 92, bright: 25), tv: Glow(hue: 226, sat: 85, bright: 40))),
         Mood(id: "night", name: "לילה", art: "night", state: RoomState(
-            main: MainLight(on: false, kelvin: 2700, bright: 10),
-            top: Glow(hue: 262, sat: 80, bright: 8), tv: Glow(on: false, hue: 262, sat: 80, bright: 10))),
+            main: MainLight(on: true, kelvin: 2700, bright: 20, moon: true),
+            top: Glow(on: false, hue: 262, sat: 80, bright: 8), tv: Glow(on: false, hue: 262, sat: 80, bright: 10))),
         Mood(id: "sunset", name: "שקיעה", art: "sunset", state: RoomState(
             main: MainLight(on: true, kelvin: 2700, bright: 25),
             top: Glow(hue: 18, sat: 92, bright: 85), tv: Glow(hue: 335, sat: 80, bright: 75))),
@@ -165,6 +187,19 @@ final class RoomStore {
     var currentMood: String? {
         get { d.string(forKey: "mood") }
         set { d.set(newValue, forKey: "mood") }
+    }
+    var timers: Timers {
+        get { get("timers") ?? Timers() }
+        set { put(newValue, "timers") }
+    }
+    /// When the running sunrise began, so that a snoozed alarm doesn't start it again
+    var sunriseAt: Date? {
+        get { d.object(forKey: "sunriseAt") as? Date }
+        set { d.set(newValue, forKey: "sunriseAt") }
+    }
+    var sleepUntil: Date? {
+        get { d.object(forKey: "sleepUntil") as? Date }
+        set { d.set(newValue, forKey: "sleepUntil") }
     }
     var paints: [Paint] {
         get { get("paints") ?? Paint.original }

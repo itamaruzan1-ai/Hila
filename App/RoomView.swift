@@ -67,17 +67,24 @@ struct RoomView: View {
         HStack(spacing: 8) {
             Text("אווירה").font(.system(size: 28, weight: .bold, design: .rounded))
             Spacer()
-            Button { model.allOff() } label: {
+            Menu {
+                if model.sleepUntil != nil {
+                    Button { model.cancelSleep() } label: { Label("ביטול טיימר השינה", systemImage: "xmark") }
+                } else {
+                    Button { model.startSleep() } label: { Label("טיימר שינה, \(Int(model.timers.sleepMinutes)) דקות", systemImage: "moon.zzz.fill") }
+                }
+            } label: {
                 HStack(spacing: 7) {
                     Image(systemName: "power").font(.system(size: 14, weight: .semibold))
-                    Text("כיבוי הכול").font(.system(size: 14, weight: .semibold, design: .rounded))
+                    Text(model.sleepUntil.map { "ייכבה ב־" + $0.formatted(date: .omitted, time: .shortened) } ?? "כיבוי הכול")
+                        .font(.system(size: 14, weight: .semibold, design: .rounded)).monospacedDigit()
                 }
                 .padding(.horizontal, 14).frame(height: 40)
                 .modifier(Glass(radius: 20)).contentShape(Capsule())
-            }
+            } primaryAction: { model.allOff() }
             .buttonStyle(.plain)
             .opacity(model.anyOn ? 1 : 0.4).disabled(!model.anyOn)
-            .accessibilityHint("מכבה את כל התאורה בחדר")
+            .accessibilityHint("מכבה את כל התאורה בחדר. לחיצה ארוכה לטיימר שינה")
             Button { showSettings = true } label: {
                 Image(systemName: "gearshape.fill").font(.system(size: 16, weight: .semibold))
                     .frame(width: 40, height: 40).modifier(Glass(radius: 20)).contentShape(Circle())
@@ -130,12 +137,17 @@ struct RoomView: View {
             titleRow
             HStack(spacing: 0) {
                 ZStack {
-                    if isMain { warmth.transition(change) } else { wheel.transition(change) }
+                    if isMain && model.state.main.isMoon { moonCard.transition(change) } else if isMain { warmth.transition(change) } else { wheel.transition(change) }
                 }
                 .frame(width: isMain ? 118 : 164)
                 Spacer(minLength: 8)
                 // The same slider stays and widens while its neighbour changes
                 brightness.frame(width: isMain ? 118 : 66)
+                    .background {
+                        MainLight.moonColor.mask(Pool(w: 250, h: 290, falloff: 1.6)).frame(width: 250, height: 290)
+                            .opacity(isMain && model.state.main.isMoon && model.state.main.on ? 0.34 : 0)
+                            .allowsHitTesting(false)
+                    }
                 Spacer(minLength: 8)
                 VStack(spacing: 10) {
                     RoundKey(icon: "power", title: model.isOn(p) ? "דולק" : "כבוי", on: model.isOn(p), tint: model.accent) { model.toggle(p) }
@@ -206,6 +218,22 @@ struct RoomView: View {
         .frame(width: 154, height: 154)
     }
 
+    private var moonCard: some View {
+        VStack(spacing: 3) {
+            Art.image("moonlight").resizable().scaledToFit().frame(height: 78)
+                .background(MainLight.moonColor.mask(Pool(w: 130, h: 120)).frame(width: 130, height: 120)
+                    .opacity(model.state.main.on ? 0.55 : 0.15))
+            Text("אור ירח").font(.system(size: 15, weight: .bold, design: .rounded))
+            Text("תאורה עדינה שלא מסנוורת בלילה")
+                .font(.system(size: 12, design: .rounded)).foregroundStyle(.white.opacity(0.75))
+                .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.85)
+        }
+        .padding(.horizontal, 6)
+        .frame(width: 118, height: 164)
+        .background(RoundedRectangle(cornerRadius: 33, style: .continuous).fill(.white.opacity(0.08)))
+        .accessibilityElement(children: .combine)
+    }
+
     private var warmth: some View {
         let m = model.state.main
         return TallSlider(value: (m.kelvin - 2700) / 3800, color: m.color, on: m.on,
@@ -248,9 +276,21 @@ struct RoomView: View {
     private var warmSwatches: some View {
         let m = model.state.main
         return HStack(spacing: 0) {
+            Button { fade { model.setMoon(true) } } label: {
+                Image(systemName: "moon.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(MainLight.moonColor)
+                    .frame(width: 31, height: 31)
+                    .background(Circle().fill(Color(red: 0.13, green: 0.11, blue: 0.22)))
+                    .overlay(Circle().strokeBorder(.white, lineWidth: 2).padding(-4).opacity(m.on && m.isMoon ? 1 : 0))
+                    .frame(maxWidth: .infinity).frame(height: 40).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("אור ירח").accessibilityAddTraits(m.on && m.isMoon ? .isSelected : [])
             ForEach([(2700.0, "נר"), (3300.0, "חם"), (4000.0, "טבעי"), (5000.0, "בהיר"), (6500.0, "אור יום")], id: \.0) { k, name in
-                Swatch(color: MainLight.tint(k), name: name, chosen: m.on && abs(m.kelvin - k) < 60) {
-                    fade { model.editMain(final: true) { $0.kelvin = k } }
+                Swatch(color: MainLight.tint(k), name: name, chosen: m.on && !m.isMoon && abs(m.kelvin - k) < 60) {
+                    fade {
+                        if m.isMoon { model.setMoon(false) }
+                        model.editMain(final: true) { $0.kelvin = k }
+                    }
                 }
             }
         }

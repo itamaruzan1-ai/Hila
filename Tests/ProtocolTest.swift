@@ -43,6 +43,42 @@ func check(_ ok: Bool, _ what: String) {
             try await c.apply(Glow(bright: 60, white: k))
             check(try await c.read(into: Glow()).0.white == nil, "white \(Int(k)) is mixed from colours on the strip")
         }
+        // Moonlight, in and out of it
+        var room = RoomState()
+        room.main = MainLight(on: true, kelvin: 3000, bright: 80)
+        try await y.apply(room)
+        await y.settle(main: room.main, top: room.top)
+        room.main = MainLight(on: true, kelvin: 3000, bright: 25, moon: true)
+        try await y.setMain(room.main, topStays: nil)
+        check(try await y.read(into: RoomState()).main.isMoon, "moonlight is on")
+        check(try await y.read(into: RoomState()).main.bright == 25, "moonlight has its own brightness")
+        try await y.step(main: MainLight(on: true, bright: 60, moon: true), from: room.main)
+        check(try await y.read(into: RoomState()).main.bright == 60, "moonlight follows the slider")
+        room.main = MainLight(on: true, kelvin: 3000, bright: 40)
+        try await y.setMain(room.main, topStays: nil)
+        await y.settle(main: room.main, top: nil)
+        let back = try await y.read(into: RoomState()).main
+        check(!back.isMoon && back.bright == 40 && back.kelvin == 3000, "back to the ordinary light")
+
+        // Going out by itself
+        try await y.setTop(Glow(hue: 5, sat: 50, bright: 50))
+        await y.settle(main: room.main, top: Glow(hue: 5, sat: 50, bright: 50), hold: 0.02)
+        check(try await y.read(into: room).top.on, "ring is still on while it waits")
+        check(try await y.call("get_prop", ["cron"]).first as? String == "1", "the lamp's own timer is set")
+        try await Task.sleep(nanoseconds: 1_800_000_000)
+        check(try await !y.read(into: room).top.on, "ring went out by itself")
+
+        // Sunrise and falling asleep
+        check(try await y.dawn(), "dawn ran undisturbed")
+        check(try await y.read(into: RoomState()).main.bright == 100, "dawn is moonlight")
+        try await y.rise(minutes: 0.02, bright: 60, kelvin: 4000, amber: Glow(hue: 30, sat: 66, bright: 60), hold: nil)
+        try await Task.sleep(nanoseconds: 1_800_000_000)
+        let up = try await y.read(into: RoomState())
+        check(!up.main.isMoon && up.main.bright == 60 && up.main.kelvin == 4000 && up.top.on, "sunrise reached the morning light")
+        try await y.sink(minutes: 0.02, from: up, amber: Glow(hue: 30, sat: 66))
+        try await Task.sleep(nanoseconds: 1_800_000_000)
+        let down = try await y.read(into: RoomState())
+        check(!down.main.on && !down.top.on, "asleep: everything on the ceiling is out")
         async let older: Void = y.settle(main: nil, top: pink)
         try await Task.sleep(nanoseconds: 100_000_000)
         try await y.setTop(warm)
@@ -51,7 +87,7 @@ func check(_ ok: Bool, _ what: String) {
         check(try await y.read(into: s).top.white == 2700, "an older settle does not undo a newer colour")
         for i in 0..<200 { try await y.setTop(Glow(hue: Double(i), sat: 50, bright: 50)) }
         check(true, "200 commands pass the quota")
-        await y.startLive()
+        await y.startLive(wait: true)
         check(await y.isLive, "lamp connected back for live dragging")
         var old: Glow?
         for i in 0..<100 {

@@ -53,7 +53,7 @@ struct RoomStage: View {
                     Pool(w: lampW * 1.5, h: h * 1.1).opacity(0.3)
                 }
                 .position(x: w / 2, y: lampY + h * 0.27)
-                Spill(color: Color(red: 1, green: 0.96, blue: 0.89), level: main.strength * main.strength, calm: calm) {
+                Spill(color: main.isMoon ? main.color : Color(red: 1, green: 0.96, blue: 0.89), level: main.strength * main.strength, calm: calm) {
                     Pool(w: lampW * 1.14, h: lampH * 1.55).opacity(0.6)
                 }
                 .position(x: w / 2, y: lampY + lampH * 0.14)
@@ -108,6 +108,7 @@ struct RoomStage: View {
                     .init(color: .white, location: 0), .init(color: .white.opacity(0.95), location: 0.5),
                     .init(color: .white.opacity(0.55), location: 0.8), .init(color: .white.opacity(0), location: 1),
                 ], center: .center, startRadius: 0, endRadius: w * 0.478))
+                .opacity(m.isMoon ? 0.22 : 1)
             }
             .frame(width: w * 0.956, height: h * 0.78)
             .position(x: w / 2, y: h * 0.585)

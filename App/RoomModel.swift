@@ -21,6 +21,12 @@ final class RoomModel: ObservableObject {
     @Published private(set) var tvLink: Link = .searching
     @Published private(set) var found: [FoundDevice] = []
     @Published private(set) var scanning = false
+    /// Saved at once; the lamp hears of it through retime()
+    @Published var timers: Timers { didSet { store.timers = timers } }
+    @Published private(set) var sleepUntil: Date?
+    /// Brightness to come back to, as moonlight and the ordinary light have little in common
+    private var dayBright = 60.0
+    private var moonBright = 30.0
 
     private let store = RoomStore.shared
     private let lamp = RoomControl.lamp
@@ -48,6 +54,8 @@ final class RoomModel: ObservableObject {
         moodID = store.currentMood
         moods = store.moods
         paints = store.paints
+        timers = store.timers
+        sleepUntil = store.sleepUntil
         if preview != nil { lampLink = .ok; tvLink = .ok }
     }
 
@@ -56,6 +64,9 @@ final class RoomModel: ObservableObject {
     func activate() {
         state = store.state
         moodID = store.currentMood
+        sleepUntil = store.sleepUntil.flatMap { $0 > Date() ? $0 : nil }
+        sentTop = nil; sentMain = nil
+        if timers.autoOff { Reminder.ask() }
         if state.flow { setPace(state) }
         loop?.cancel()
         loop = Task {
@@ -75,9 +86,23 @@ final class RoomModel: ObservableObject {
     }
 
     func deactivate() {
+        // Also called when an action from Shortcuts wakes the app up in the background
+        guard loop != nil else { return }
         loop?.cancel()
+        loop = nil
         refreshSoon?.cancel()
-        Task { await lamp.drop(); await strip.drop() }
+        RoomControl.reloadWidgets()
+        // The last change may still be on its way, with the lamp's own timer after it
+        #if os(iOS)
+        let bg = UIApplication.shared.beginBackgroundTask()
+        #endif
+        Task {
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            if loop == nil { await lamp.drop(); await strip.drop() }
+            #if os(iOS)
+            UIApplication.shared.endBackgroundTask(bg)
+            #endif
+        }
     }
 
     private var missing: Set<FoundDevice.Kind> {
@@ -114,7 +139,9 @@ final class RoomModel: ObservableObject {
         if let l { s.main = l.main; s.top = l.top; s.flow = l.flow }
         if let t, !(t.flowing && s.flow) { s.tv = t.0 }
         if l != nil { sentTop = s.top; sentMain = s.main } else { sentTop = nil; sentMain = nil }
+        if let u = sleepUntil, u < Date() || !s.main.on && !s.top.on { sleepUntil = nil }
         guard s != state else { return }
+        if l != nil && !s.main.on && !s.top.on { Reminder.set(minutes: nil) }
         withAnimation(.easeInOut(duration: 0.5)) { state = s }
         store.state = s
     }
@@ -187,6 +214,17 @@ final class RoomModel: ObservableObject {
         if final { store.state = state }
     }
 
+    func setMoon(_ on: Bool) {
+        guard on != state.main.isMoon || !state.main.on else { return }
+        if on != state.main.isMoon {
+            if on { dayBright = state.main.bright } else { moonBright = state.main.bright }
+        }
+        editMain(final: true) {
+            $0.bright = on == $0.isMoon ? $0.bright : on ? moonBright : dayBright
+            $0.moon = on ? true : nil
+        }
+    }
+
     func toggle(_ p: Part) {
         if state.flow {
             // The party goes on with whatever is still lit
@@ -225,6 +263,12 @@ final class RoomModel: ObservableObject {
         lastEdit = Date()
         moodID = nil
         store.currentMood = nil
+        if sleepUntil != nil {
+            // Any touch means still awake: state both lights again, which ends the descent
+            sleepUntil = nil
+            store.sleepUntil = nil
+            sentTop = nil; sentMain = nil
+        }
         dragging = !final
         endLive?.cancel()
         if final {
@@ -255,6 +299,12 @@ final class RoomModel: ObservableObject {
                 let live = dragging
                 if live { await lamp.startLive() }
                 let t = state.top, m = state.main
+                // The live channel has no confirmations, so the last value is sent properly, once
+                if !live {
+                    if liveTop { sentTop = nil }
+                    if liveMain { sentMain = nil }
+                    liveTop = false; liveMain = false
+                }
                 do {
                     if t != sentTop || m != sentMain {
                         if live && t.on && m.on == (sentMain?.on ?? m.on) {
@@ -267,20 +317,17 @@ final class RoomModel: ObservableObject {
                         sentTop = t; sentMain = m
                     }
                     lampLink = .ok
-                    if !live { let l = lamp; Task { await l.settle(main: m, top: state.flow ? nil : t) } }
+                    if !live {
+                        let l = lamp, hold = timers.untouched
+                        Task { await l.settle(main: m, top: state.flow ? nil : t, hold: hold) }
+                        RoomControl.remind(state)
+                    }
                 } catch {
                     sentTop = nil; sentMain = nil
                     lampLink = .missing
                 }
                 let gap: UInt64 = await lamp.isLive ? 70 : 600
                 if dragging { try? await Task.sleep(nanoseconds: gap * 1_000_000) }
-                // The live channel has no confirmations: say the last value again, properly
-                if !dragging && (liveTop || liveMain) && !lampDirty {
-                    if liveTop { sentTop = nil }
-                    if liveMain { sentMain = nil }
-                    liveTop = false; liveMain = false
-                    lampDirty = true
-                }
             }
             lampSender = nil
         }
@@ -311,6 +358,55 @@ final class RoomModel: ObservableObject {
         var s = state
         s.main.on = false; s.top.on = false; s.tv.on = false; s.flow = false
         setRoom(s, mood: nil)
+    }
+
+    // MARK: - By the clock
+
+    /// Half a minute of sunrise, to see what the settings mean
+    func trySunrise() {
+        let mark = Date().addingTimeInterval(36)
+        settleDown(mark)
+        var first = state
+        first.flow = false
+        first.main = MainLight(on: true, kelvin: 2700, bright: 40, moon: true)
+        first.top = RoomControl.amber; first.top.bright = 1
+        first.tv = RoomControl.amber; first.tv.bright = 4
+        withAnimation(.light) { state = first; moodID = nil }
+        Task {
+            async let run: ()? = try? RoomControl.sunrise(trial: true)
+            try? await Task.sleep(nanoseconds: 10_500_000_000)
+            if lastEdit == mark { withAnimation(.easeIn(duration: 21)) { state = store.state } }
+            if await run == nil, lastEdit == mark { lampLink = .missing; lastEdit = Date() }
+        }
+    }
+
+    func startSleep() {
+        settleDown(Date())
+        Task {
+            do {
+                try await RoomControl.fallAsleep()
+                withAnimation(.light) { state = store.state; moodID = nil }
+                sleepUntil = store.sleepUntil
+                lastEdit = Date()
+            } catch { lampLink = .missing }
+        }
+    }
+
+    func cancelSleep() { setRoom(state, mood: nil, parts: [.main, .top]) }
+
+    private func settleDown(_ edit: Date) {
+        lastEdit = edit
+        dragging = false
+        lampDirty = false; tvDirty = false
+        sentTop = nil; sentMain = nil
+    }
+
+    /// The automatic switching off was changed in the settings
+    func retime() {
+        if timers.autoOff { Reminder.ask() }
+        guard sleepUntil == nil else { return }
+        Task { await RoomControl.keepOn() }
+        if !timers.autoOff { Reminder.set(minutes: nil) }
     }
 
     // MARK: - Party
@@ -357,6 +453,7 @@ final class RoomModel: ObservableObject {
         if s.flow && !state.flow { store.beforeParty = state }
         lastEdit = Date()
         dragging = false
+        sleepUntil = nil
         lampDirty = false; tvDirty = false
         withAnimation(.light) { state = s; moodID = mood }
         let before = moodTask
@@ -384,11 +481,13 @@ final class RoomModel: ObservableObject {
         let g = glow(part)
         paints[i] = Paint(hue: g.hue, sat: g.sat, white: g.white)
         store.paints = paints
+        RoomControl.reloadWidgets()
     }
 
     func resetPaint(at i: Int) {
         paints[i] = Paint.original[i]
         store.paints = paints
+        RoomControl.reloadWidgets()
     }
 
     func saveMood(_ name: String) {
@@ -438,6 +537,11 @@ final class RoomModel: ObservableObject {
             let s = try await lamp.read(into: state)
             out.append("✓ מנורה \(store.lampHost): אור ראשי \(s.main.on ? "דולק" : "כבוי"), צבע עליון \(s.top.on ? "דולק" : "כבוי")")
         } catch { out.append("✗ מנורה \(store.lampHost): \(error.localizedDescription)") }
+        if lampLink != .missing {
+            await lamp.startLive(wait: true)
+            out.append("גרירה מהירה של צבע התקרה: " + (await lamp.liveNote))
+            await lamp.stopLive()
+        }
         let th = store.tvHost
         do {
             let i = try await strip.info()

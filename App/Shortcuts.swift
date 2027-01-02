@@ -16,6 +16,10 @@ struct RoomShortcuts: AppShortcutsProvider {
             "כבה הכול ב\(.applicationName)",
             "כבה את \(.applicationName)",
         ], shortTitle: "כיבוי הכול", systemImageName: "power")
+        AppShortcut(intent: SunriseIntent(), phrases: ["זריחה ב\(.applicationName)"],
+                    shortTitle: "זריחה", systemImageName: "sunrise.fill")
+        AppShortcut(intent: FallAsleepIntent(), phrases: ["טיימר שינה ב\(.applicationName)"],
+                    shortTitle: "טיימר שינה", systemImageName: "moon.zzz.fill")
     }
 }
 #endif

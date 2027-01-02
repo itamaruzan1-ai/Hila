@@ -7,9 +7,10 @@ struct RoomEntry: TimelineEntry {
     var state: RoomState
     var mood: String?
     var moods: [Mood]
+    var paints = Paint.original
     static var now: RoomEntry {
         let s = RoomStore.shared
-        return RoomEntry(state: s.state, mood: s.currentMood, moods: s.moods)
+        return RoomEntry(state: s.state, mood: s.currentMood, moods: s.moods, paints: s.paints)
     }
 }
 
@@ -54,22 +55,63 @@ struct MoodsView: View {
     }
 }
 
-struct ColorsView: View {
-    private let colors: [NamedColor] = [.red, .orange, .green, .turquoise, .blue, .purple, .pink, .white]
+/// The colour that is lit fills the widget from above, like the ring on the ceiling
+struct PaintGlow: View {
+    let glow: Glow
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 8) {
-            ForEach(colors, id: \.self) { c in
-                Button(intent: SetColorIntent(c)) {
-                    Circle().fill(Color(hue: c.hueSat.0 / 360, saturation: c.hueSat.1 / 100 * 0.95, brightness: 1)).frame(width: 36, height: 36)
-                }
-                .buttonStyle(.plain)
+        ZStack {
+            Color.ink
+            LinearGradient(colors: [.white.opacity(0.07), .clear], startPoint: .top, endPoint: .bottom)
+            EllipticalGradient(colors: [glow.color.opacity(0.62), glow.color.opacity(0.2), .clear],
+                               center: .top, startRadiusFraction: 0, endRadiusFraction: 1.05)
+                .opacity(glow.on ? 0.55 + 0.45 * glow.bright / 100 : 0)
+        }
+    }
+}
+
+/// A small lit bead: bright from above, deeper below, with its own light around it
+struct Bead: View {
+    let color: Color
+    let chosen: Bool
+    var body: some View {
+        ZStack {
+            Circle().fill(color)
+            Circle().fill(LinearGradient(stops: [
+                .init(color: .white.opacity(0.38), location: 0), .init(color: .clear, location: 0.45),
+                .init(color: .black.opacity(0.24), location: 1),
+            ], startPoint: .top, endPoint: .bottom))
+            Circle().strokeBorder(LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.04)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
+        }
+        .frame(width: 33, height: 33)
+        .shadow(color: color.opacity(chosen ? 0.85 : 0.35), radius: chosen ? 7 : 4, y: 1)
+        .overlay(Circle().strokeBorder(.white, lineWidth: 2).padding(-4.5).opacity(chosen ? 1 : 0))
+        .frame(width: 42, height: 42)
+        .contentShape(Circle())
+    }
+}
+
+struct ColorsView: View {
+    let entry: RoomEntry
+    var body: some View {
+        let lit = entry.state.top.on ? entry.state.top : entry.state.tv
+        let active = entry.state.flow ? nil : entry.paints.firstIndex { $0.matches(lit) }
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 4) {
+            ForEach(Array(entry.paints.prefix(8).enumerated()), id: \.offset) { i, p in
+                Button(intent: SetPaintIntent(i)) { Bead(color: p.glow.color, chosen: i == active) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("צבע \(i + 1)")
             }
             Button(intent: AllOffIntent()) {
-                Image(systemName: "power").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
-                    .frame(width: 36, height: 36).background(Circle().fill(.white.opacity(0.15)))
+                Image(systemName: "power").font(.system(size: 20, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 38, height: 38)
+                    .background(Circle().fill(.white.opacity(0.16)))
+                    .overlay(Circle().strokeBorder(.white.opacity(0.18), lineWidth: 1))
+                    .frame(width: 42, height: 42)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("כיבוי הכול")
         }
+        .environment(\.layoutDirection, .rightToLeft)
     }
 }
 
@@ -87,7 +129,7 @@ struct MoodsWidget: Widget {
 struct ColorsWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "colors", provider: RoomProvider()) { e in
-            ColorsView().containerBackground(for: .widget) { WidgetGlow(state: e.state) }
+            ColorsView(entry: e).containerBackground(for: .widget) { PaintGlow(glow: e.state.top.on ? e.state.top : e.state.tv) }
         }
         .configurationDisplayName("צבעים")
         .description("צבע אחד לתקרה ולטלוויזיה")
