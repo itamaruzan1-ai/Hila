@@ -37,21 +37,31 @@ struct WidgetGlow: View {
 struct MoodsView: View {
     let entry: RoomEntry
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-            ForEach(entry.moods.prefix(6)) { m in
-                Button(intent: SetMoodIntent(m)) {
-                    HStack(spacing: 6) {
-                        MoodArt(mood: m).frame(width: 34, height: 34)
-                        Text(m.name).font(.system(size: 13, weight: .semibold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.7)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(entry.mood == m.id ? 0.22 : 0.08)))
+        // Eight places; whatever the moods leave free goes to switching off
+        let moods = entry.moods.prefix(8)
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 4), spacing: 7) {
+            ForEach(moods) { m in
+                Button(intent: SetMoodIntent(m)) { tile(m.name, entry.mood == m.id) { MoodArt(mood: m) } }.buttonStyle(.plain)
+            }
+            if moods.count < 8 {
+                Button(intent: AllOffIntent()) {
+                    tile("כיבוי", false) { Image(systemName: "power").font(.system(size: 19, weight: .semibold)) }
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("כיבוי הכול")
             }
         }
         .foregroundStyle(.white)
         .environment(\.layoutDirection, .rightToLeft)
+    }
+
+    private func tile<V: View>(_ name: String, _ on: Bool, @ViewBuilder _ art: () -> V) -> some View {
+        VStack(spacing: 1) {
+            art().frame(width: 34, height: 34)
+            Text(name).font(.system(size: 12, weight: .semibold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity).frame(height: 58)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(on ? 0.22 : 0.08)))
     }
 }
 

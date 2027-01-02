@@ -99,8 +99,8 @@ actor CozyLife {
         let b = Int((min(100, max(1, g.bright)) * 10).rounded())
         if let flow {
             // Operator 03, then seven colours as HHHH SSSS TTTT
-            let scene = "03" + [325, 269, 217, 167, 107, 41, 8]
-                .map { String(format: "%04X03E8FFFF", $0) }.joined()
+            let colors = flow == .wine ? Wine.strip : [325, 269, 217, 167, 107, 41, 8].map { (hue: $0, sat: 1000) }
+            let scene = "03" + colors.map { String(format: "%04X%04XFFFF", $0.hue, $0.sat) }.joined()
             return try await set(["1": 1, "2": 1, "4": b, "7": scene, "8": flow.stripSpeed])
         }
         if let k = g.white {

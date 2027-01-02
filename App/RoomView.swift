@@ -9,6 +9,9 @@ struct RoomView: View {
     @State private var showSettings = false
     @State private var naming = false
     @State private var newName = ""
+    @State private var fine = false
+    @State private var fineFrom = UnitPoint.center
+    @State private var screen = CGRect.zero
 
     var body: some View {
         VStack(spacing: 10) {
@@ -21,13 +24,15 @@ struct RoomView: View {
                 .zIndex(-1)
             moods
             ZStack {
-                if model.state.flow {
+                if model.state.isWine {
+                    WineCard(model: model, calm: calm).transition(change)
+                } else if model.state.flow {
                     PartyCard(model: model, calm: calm).transition(change)
                 } else {
                     panel.transition(change)
                 }
             }
-            .animation(.easeInOut(duration: 0.45), value: model.state.flow)
+            .animation(.easeInOut(duration: 0.45), value: [model.state.flow, model.state.isWine])
             .padding(.horizontal, 10)
         }
         .padding(.bottom, 6)
@@ -40,6 +45,16 @@ struct RoomView: View {
                     .opacity(model.state.flow ? 0 : model.isOn(model.part) ? 0.14 : 0.04)
             }
             .ignoresSafeArea()
+        }
+        .background(GeometryReader { g in
+            Color.clear.onChange(of: g.frame(in: .global), initial: true) { _, f in screen = f }
+        })
+        .accessibilityHidden(fine)
+        .overlay {
+            if fine {
+                FineWheel(model: model) { withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) { fine = false } }
+                    .transition(calm ? .opacity : .scale(scale: 0.4, anchor: fineFrom).combined(with: .opacity))
+            }
         }
         .environment(\.layoutDirection, .rightToLeft)
         .environment(\.locale, Locale(identifier: "he"))
@@ -212,7 +227,13 @@ struct RoomView: View {
     }
 
     private var wheel: some View {
-        ColorWheel(glow: model.glow(model.part)) { h, s, end in
+        ColorWheel(glow: model.glow(model.part), onHold: { from in
+            // Opens out of the small wheel
+            fineFrom = from.isEmpty || screen.isEmpty ? .center
+                : UnitPoint(x: (from.midX - screen.minX) / screen.width, y: (from.midY - screen.minY) / screen.height)
+            model.beginFine()
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { fine = true }
+        }) { h, s, end in
             model.edit(model.part, final: end) { $0.paint(hue: h, sat: s) }
         }
         .frame(width: 154, height: 154)

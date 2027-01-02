@@ -47,7 +47,8 @@ enum RoomControl {
 
     /// Only the ceiling can switch itself off, so only it is announced
     static func remind(_ s: RoomState) {
-        Reminder.set(minutes: s.main.on || s.top.on ? RoomStore.shared.timers.untouched : nil)
+        // The wine mood isn't interrupted; the light still goes out by itself
+        Reminder.set(minutes: !s.isWine && (s.main.on || s.top.on) ? RoomStore.shared.timers.untouched : nil)
     }
 
     /// "Leave it on": the count starts again

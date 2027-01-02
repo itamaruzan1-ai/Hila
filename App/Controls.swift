@@ -16,49 +16,111 @@ struct Glass: ViewModifier {
 }
 
 /// Hue around, saturation outwards. Lit from above like the rest of the 3D set.
+struct WheelFace: View {
+    let d: CGFloat
+    var body: some View {
+        ZStack {
+            Circle().fill(AngularGradient(
+                colors: (0...12).map { Color(hue: Double($0) / 12, saturation: 0.95, brightness: 1) }, center: .center))
+            Circle().fill(RadialGradient(colors: [.white, .white.opacity(0)], center: .center, startRadius: 0, endRadius: d * 0.45))
+            // Depth: shade gathering at the lower edge, a soft light at the upper one
+            Circle().fill(RadialGradient(stops: [
+                .init(color: .clear, location: 0.82), .init(color: .black.opacity(0.26), location: 1),
+            ], center: UnitPoint(x: 0.5, y: 0.45), startRadius: 0, endRadius: d * 0.55))
+            Circle().strokeBorder(
+                LinearGradient(colors: [.white.opacity(0.6), .white.opacity(0.08)], startPoint: .top, endPoint: .center), lineWidth: 1.5)
+        }
+        .frame(width: d, height: d)
+        .background(Circle().fill(.black.opacity(0.6)).shadow(color: .black.opacity(0.45), radius: 9, y: 6))
+    }
+
+    /// Hue and saturation at a place measured from the middle, where 1 is the edge
+    static func color(_ x: Double, _ y: Double) -> (Double, Double) {
+        var h = atan2(y, x) * 180 / .pi
+        if h < 0 { h += 360 }
+        return (h, min(100, hypot(x, y) * 100))
+    }
+    static func place(_ g: Glow) -> CGPoint {
+        let a = g.hue * .pi / 180, k = g.white == nil ? g.sat / 100 : 0
+        return CGPoint(x: cos(a) * k, y: sin(a) * k)
+    }
+}
+
 struct ColorWheel: View {
     let glow: Glow
+    /// The finger rested on the wheel; gives the wheel's place on the screen
+    let onHold: (CGRect) -> Void
     let onChange: (Double, Double, Bool) -> Void
+
+    static let hold = 1.5
+    /// A resting finger still moves a little
+    private static let slack = 12.0
+    private enum Touch { case resting, dragging, opened }
+    @GestureState private var touching = false
+    @State private var touch: Touch?
+    @State private var timer: Task<Void, Never>?
+    @State private var opened = 0
+    @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
         GeometryReader { geo in
-            let d = min(geo.size.width, geo.size.height), r = d / 2
-            let a = glow.hue * .pi / 180, k = glow.white == nil ? glow.sat / 100 * (r - 14) : 0
+            let d = min(geo.size.width, geo.size.height), r = d / 2, p = WheelFace.place(glow)
             ZStack {
-                Circle().fill(AngularGradient(
-                    colors: (0...12).map { Color(hue: Double($0) / 12, saturation: 0.95, brightness: 1) }, center: .center))
-                Circle().fill(RadialGradient(colors: [.white, .white.opacity(0)], center: .center, startRadius: 0, endRadius: r * 0.9))
-                // Depth: shade gathering at the lower edge, a soft light at the upper one
-                Circle().fill(RadialGradient(stops: [
-                    .init(color: .clear, location: 0.82), .init(color: .black.opacity(0.26), location: 1),
-                ], center: UnitPoint(x: 0.5, y: 0.45), startRadius: 0, endRadius: r * 1.1))
-                Circle().strokeBorder(
-                    LinearGradient(colors: [.white.opacity(0.6), .white.opacity(0.08)], startPoint: .top, endPoint: .center), lineWidth: 1.5)
+                WheelFace(d: d)
                 Circle()
                     .fill(glow.color)
                     .overlay(Circle().strokeBorder(.white, lineWidth: 3))
                     .frame(width: 30, height: 30)
                     .shadow(color: .black.opacity(0.4), radius: 4, y: 2)
-                    .position(x: r + cos(a) * k, y: r + sin(a) * k)
+                    .position(x: r + p.x * (r - 14), y: r + p.y * (r - 14))
             }
             .frame(width: d, height: d)
-            .background(Circle().fill(.black.opacity(0.6)).shadow(color: .black.opacity(0.45), radius: 9, y: 6))
             .opacity(glow.on ? 1 : 0.45)
+            // Grows all through the hold, so that it is clear that something is about to open
+            .scaleEffect(touch == .resting && !calm ? 1.09 : 1)
+            .animation(touch == .resting ? .easeIn(duration: Self.hold) : .spring(response: 0.3, dampingFraction: 0.7), value: touch == .resting)
             .contentShape(Circle())
             .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { send($0.location, r, false) }
-                .onEnded { send($0.location, r, true) })
+                .updating($touching) { _, s, _ in s = true }
+                .onChanged { g in
+                    if touch == nil {
+                        touch = .resting
+                        let place = geo.frame(in: .global)
+                        timer?.cancel()
+                        timer = Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: UInt64(Self.hold * 1_000_000_000))
+                            guard !Task.isCancelled, touch == .resting else { return }
+                            touch = .opened
+                            opened += 1
+                            onHold(place)
+                        }
+                    }
+                    if touch == .resting, hypot(g.translation.width, g.translation.height) > Self.slack {
+                        timer?.cancel()
+                        touch = .dragging
+                    }
+                    if touch == .dragging { send(g.location, r, false) }
+                }
+                .onEnded { g in
+                    timer?.cancel()
+                    if touch != .opened { send(g.location, r, true) }
+                    touch = nil
+                })
+            .onChange(of: touching) { _, now in
+                // The system can take a touch away without an end
+                if !now { timer?.cancel(); touch = nil }
+            }
         }
         .aspectRatio(1, contentMode: .fit)
         .environment(\.layoutDirection, .leftToRight)
+        .sensoryFeedback(.impact(weight: .heavy), trigger: opened)
         .accessibilityLabel("גלגל צבעים")
+        .accessibilityAction(named: "פתיחה בגדול") { onHold(.zero) }
     }
 
     private func send(_ p: CGPoint, _ r: CGFloat, _ end: Bool) {
-        let x = p.x - r, y = p.y - r
-        var h = atan2(y, x) * 180 / .pi
-        if h < 0 { h += 360 }
-        onChange(h, min(100, hypot(x, y) / (r - 14) * 100), end)
+        let (h, s) = WheelFace.color((p.x - r) / (r - 14), (p.y - r) / (r - 14))
+        onChange(h, s, end)
     }
 }
 

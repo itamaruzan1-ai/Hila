@@ -15,10 +15,16 @@ func check(_ ok: Bool, _ what: String) {
             if !m.state.flow { await y.settle(main: m.state.main, top: m.state.top) }
             s = try await y.read(into: m.state)
             check(s.main.on == m.state.main.on && (!s.main.on || s.main == m.state.main) && s.top.on == m.state.top.on && (!s.top.on || s.top == m.state.top) && s.flow == m.state.flow, "mood \(m.id) reads back from the lamp")
-            try await c.apply(m.state.tv, flow: m.state.flow ? .beat : nil)
+            try await c.apply(m.state.tv, flow: m.state.flow ? m.state.tempo ?? .beat : nil)
             let (g, f) = try await c.read(into: m.state.tv)
             check(g.on == m.state.tv.on && f == m.state.flow && (!g.on || f || g == m.state.tv), "mood \(m.id) reads back from the TV")
         }
+        // The colours of the wine mood stay between rose and amber all the way round
+        for t in stride(from: 0.0, to: 360, by: 1) {
+            let a = Wine.ring(turn: t, level: 20), b = Wine.tv(turn: t, level: 30)
+            guard a.hue >= 330 || a.hue <= 32, b.hue <= 32, a.bright >= 14.9, a.bright <= 25.1 else { check(false, "wine at \(t): \(a) \(b)"); break }
+        }
+        check(true, "wine stays between rose and amber and breathes 15-25%")
         try await y.stopFlow()
         try await y.setTop(Glow(hue: 5, sat: 50, bright: 50))
         let before = WireLog.shared.sent

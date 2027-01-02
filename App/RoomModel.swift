@@ -417,14 +417,15 @@ final class RoomModel: ObservableObject {
     private var turnSpeed = 0.0
 
     func turn(_ now: Date) -> Double {
-        state.flow ? (turnBase + now.timeIntervalSince(turnFrom) * turnSpeed).truncatingRemainder(dividingBy: 360) : 0
+        state.flow ? (turnBase + max(0, now.timeIntervalSince(turnFrom)) * turnSpeed).truncatingRemainder(dividingBy: 360) : 0
     }
 
     private func setPace(_ s: RoomState) {
         let now = Date()
-        turnBase = turn(now)
-        turnFrom = now
-        turnSpeed = 360_000 / Double((s.tempo ?? .beat).step * 7)
+        let t = s.tempo ?? .beat
+        turnBase = t == .wine ? 0 : turn(now)
+        turnFrom = t == .wine ? now.addingTimeInterval(Double(Yeelight.fade) / 1000) : now
+        turnSpeed = 360_000 / Double(t.step * t.colors)
     }
 
     func setTempo(_ t: Tempo) {
@@ -438,7 +439,7 @@ final class RoomModel: ObservableObject {
     func partyBright(_ b: Double, final: Bool) {
         lastEdit = Date()
         state.top.bright = b
-        state.tv.bright = b
+        state.tv.bright = state.isWine ? min(100, b * 1.5) : b
         if final { setRoom(state, mood: moodID, parts: [.top, .tv]) }
     }
 
@@ -473,6 +474,24 @@ final class RoomModel: ObservableObject {
             sentTop = r.lampError == nil ? s.top : nil
             sentMain = r.lampError == nil ? s.main : nil
             lastEdit = Date()
+        }
+    }
+
+    // MARK: - The large wheel
+
+    private var beforeFine: (state: RoomState, mood: String?)?
+
+    func beginFine() { beforeFine = (state, moodID) }
+
+    /// Back to the colour there was when the large wheel opened
+    func cancelFine() {
+        guard let b = beforeFine else { return }
+        beforeFine = nil
+        if state.top != b.state.top || state.tv != b.state.tv {
+            var s = state
+            s.top = b.state.top
+            s.tv = b.state.tv
+            setRoom(s, mood: b.mood, parts: [.top, .tv])
         }
     }
 

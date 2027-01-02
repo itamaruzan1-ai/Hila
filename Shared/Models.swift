@@ -58,11 +58,15 @@ struct Timers: Codable, Equatable {
 /// How fast the party's colours follow each other
 enum Tempo: String, Codable, CaseIterable {
     case slow, beat, wild
+    /// Not a party: a few warm colours that change hardly noticeably, and breathe
+    case wine
+    static let party: [Tempo] = [.slow, .beat, .wild]
     var title: String {
         switch self {
         case .slow: return "רגוע"
         case .beat: return "קצבי"
         case .wild: return "טירוף"
+        case .wine: return "יין"
         }
     }
     /// Milliseconds from one colour to the next in the lamp. The light always glides and never
@@ -72,6 +76,7 @@ enum Tempo: String, Codable, CaseIterable {
         case .slow: return 4500
         case .beat: return 1500
         case .wild: return 500
+        case .wine: return 15000
         }
     }
     /// The strip's own speed setting, 0-1000
@@ -80,7 +85,43 @@ enum Tempo: String, Codable, CaseIterable {
         case .slow: return 250
         case .beat: return 550
         case .wild: return 850
+        case .wine: return 80
         }
+    }
+    /// How many colours pass before the first one returns
+    var colors: Int { self == .wine ? Wine.ceiling.count : 7 }
+}
+
+/// The colours of the wine mood
+enum Wine {
+    /// The ring: wine, deep red, amber, dark rose. Every second one is a little brighter: that is the breath.
+    static let ceiling: [(hue: Double, sat: Double, breath: Double)] = [(346, 100, 0.75), (2, 100, 1.25), (28, 85, 0.75), (338, 80, 1.25)]
+    /// The strip gets seven, all between red and amber. It isn't known which way around the wheel it fades,
+    /// and from red to rose the long way would pass through green and blue.
+    static let strip: [(hue: Int, sat: Int)] = [(28, 850), (14, 950), (2, 1000), (10, 1000), (24, 880), (6, 1000), (18, 920)]
+
+    static func ring(_ i: Int, level: Double) -> Glow {
+        let c = ceiling[i % ceiling.count]
+        return Glow(hue: c.hue, sat: c.sat, bright: min(100, max(1, level * c.breath)))
+    }
+
+    /// `turn` is 0-360 for one whole round, as in the party
+    static func ring(turn: Double, level: Double) -> Glow {
+        let p = turn / 360 * Double(ceiling.count), i = Int(p)
+        return blend(ring(i, level: level), ring(i + 1, level: level), p - Double(i))
+    }
+    static func tv(turn: Double, level: Double) -> Glow {
+        let p = turn / 360 * Double(strip.count), i = Int(p), t = p - Double(i)
+        let a = strip[i % strip.count], b = strip[(i + 1) % strip.count]
+        return Glow(hue: Double(a.hue) * (1 - t) + Double(b.hue) * t,
+                    sat: (Double(a.sat) * (1 - t) + Double(b.sat) * t) / 10, bright: level)
+    }
+    /// The short way around the wheel
+    private static func blend(_ a: Glow, _ b: Glow, _ t: Double) -> Glow {
+        var d = b.hue - a.hue
+        if d > 180 { d -= 360 } else if d < -180 { d += 360 }
+        return Glow(hue: (a.hue + d * t + 360).truncatingRemainder(dividingBy: 360),
+                    sat: a.sat + (b.sat - a.sat) * t, bright: a.bright + (b.bright - a.bright) * t)
     }
 }
 
@@ -112,6 +153,8 @@ struct RoomState: Codable, Equatable, Hashable {
     /// Colours drift slowly around the wheel (party)
     var flow = false
     var tempo: Tempo?
+
+    var isWine: Bool { flow && tempo == .wine }
 }
 
 struct Mood: Codable, Identifiable, Equatable, Hashable {
@@ -128,6 +171,7 @@ struct Mood: Codable, Identifiable, Equatable, Hashable {
         case "sunset": return "sunset.fill"
         case "focus": return "book.fill"
         case "party": return "party.popper.fill"
+        case "wine": return "wineglass.fill"
         case "calm": return "flame.fill"
         default: return "sparkles"
         }
@@ -149,6 +193,9 @@ struct Mood: Codable, Identifiable, Equatable, Hashable {
         Mood(id: "party", name: "מסיבה", art: "party", state: RoomState(
             main: MainLight(on: false, kelvin: 4000, bright: 50),
             top: Glow(hue: 300, sat: 100, bright: 100), tv: Glow(hue: 190, sat: 100, bright: 100), flow: true)),
+        Mood(id: "wine", name: "יין", art: "wine", state: RoomState(
+            main: MainLight(on: false, kelvin: 2700, bright: 10),
+            top: Glow(hue: 346, sat: 100, bright: 20), tv: Glow(hue: 28, sat: 85, bright: 30), flow: true, tempo: .wine)),
         Mood(id: "calm", name: "רגוע", art: "calm", state: RoomState(
             main: MainLight(on: true, kelvin: 2700, bright: 10),
             top: Glow(hue: 30, sat: 88, bright: 35), tv: Glow(hue: 24, sat: 88, bright: 30))),

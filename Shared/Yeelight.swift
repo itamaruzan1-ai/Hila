@@ -357,10 +357,21 @@ actor Yeelight {
         if s.flow && s.top.on {
             writes += 1
             let b = i(s.top.bright, 1, 100), ms = (s.tempo ?? .beat).step
-            let step = [0xFF00AA, 0x7A00FF, 0x0060FF, 0x00FFC8, 0x38FF00, 0xFFB000, 0xFF2000]
-                .map { "\(ms),1,\($0),\(b)" }.joined(separator: ",")
+            var colors = [0xFF00AA, 0x7A00FF, 0x0060FF, 0x00FFC8, 0x38FF00, 0xFFB000, 0xFF2000]
+                .map { "\(ms),1,\($0),\(b)" }
+            if s.isWine {
+                // Arrive at the first colour at the usual pace; the slow changes start from there
+                let mine = writes
+                try? await Task.sleep(nanoseconds: UInt64(Self.fade) * 1_000_000)
+                if mine != writes { return }
+                colors = (1...Wine.ceiling.count).map { n in
+                    let g = Wine.ring(n, level: s.top.bright)
+                    return Self.still(g, ms: ms)
+                }
+            }
+            let step = colors.joined(separator: ",")
             // With a limit, the party also ends by itself
-            let count = hold.map { max(7, Int($0 * 60_000) / ms) } ?? 0
+            let count = hold.map { max(colors.count, Int($0 * 60_000) / ms) } ?? 0
             try await call("bg_start_cf", [count, hold == nil ? 1 : 2, step])
             if parts.contains(.main) { await timer(s.main.on ? hold : nil) }
         }

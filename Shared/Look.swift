@@ -18,6 +18,17 @@ extension Glow {
     var strength: Double { on ? 0.35 + 0.65 * bright / 100 : 0 }
 }
 
+extension RoomState {
+    /// The two colours at a moment of the party or the wine mood
+    func lit(_ turn: Double) -> (top: Glow, tv: Glow) {
+        guard isWine else { return (top.turned(turn), tv.turned(turn)) }
+        var a = Wine.ring(turn: turn, level: top.bright), b = Wine.tv(turn: turn, level: tv.bright)
+        a.on = top.on
+        b.on = tv.on
+        return (a, b)
+    }
+}
+
 extension MainLight {
     static let moonColor = Color(red: 1, green: 0.69, blue: 0.36)
     var color: Color { isMoon ? Self.moonColor : Self.tint(kelvin) }

@@ -17,7 +17,8 @@ struct RoomStage: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30, paused: !state.flow)) { t in
             let d = state.flow ? turn(t.date) : 0
-            room(state.top.turned(d), state.tv.turned(d))
+            let c = state.lit(d)
+            room(c.top, c.tv)
         }
         .environment(\.layoutDirection, .leftToRight)
     }

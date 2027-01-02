@@ -35,7 +35,7 @@ struct PartyCard: View {
             .frame(height: 118)
 
             HStack(spacing: 8) {
-                ForEach(Tempo.allCases, id: \.self, content: tile)
+                ForEach(Tempo.party, id: \.self, content: tile)
             }
             .frame(height: 86)
         }
